@@ -21,6 +21,7 @@ def test_help_lists_all_subcommands(capsys):
         ["sim"],
         ["sim", "--scale", "4", "--out", "frames"],
         ["send-test", "bars"],
+        ["send-test", "text", "HELLO"],
         ["list-ports"],
     ],
 )

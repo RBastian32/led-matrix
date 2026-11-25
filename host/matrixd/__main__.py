@@ -17,6 +17,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     send_test = sub.add_parser("send-test", help="send a test pattern")
     send_test.add_argument("pattern", help="bars | gradient | grid | text")
+    send_test.add_argument("text", nargs="?", help="message for the text pattern")
 
     sub.add_parser("list-ports", help="list serial ports")
     return parser
