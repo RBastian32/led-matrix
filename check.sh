@@ -14,8 +14,14 @@ echo "== [1/4] firmware host tests"
 make -C firmware/test
 
 echo "== [2/4] firmware UF2 build"
-cmake -S firmware -B firmware/build -G Ninja
+uf2=firmware/build/matrix_fw.uf2
+rm -f "$uf2"
+cmake -S firmware -B firmware/build -G Ninja -DPICO_NO_UF2=OFF -DPICO_NO_PICOTOOL=OFF
 cmake --build firmware/build
+if [[ ! -s "$uf2" ]]; then
+    echo "firmware build produced no UF2 at $uf2" >&2
+    exit 1
+fi
 
 echo "== [3/4] host: ruff + pytest"
 (cd host && uv run ruff format --check . && uv run ruff check . && uv run pytest -q)

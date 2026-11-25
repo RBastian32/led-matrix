@@ -7,4 +7,4 @@ Python host daemon. `SPEC.md` is the full specification.
 - `host/`: the `matrixd` host daemon (Python)
 - `enclosure/`: the parametric OpenSCAD enclosure
 
-Run every check with `./check.sh` (from any folder).
+Run every check with `./led-matrix/check.sh` from the sandbox root.
