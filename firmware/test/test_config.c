@@ -22,20 +22,16 @@ static void test_address_pins_consecutive(void) {
     }
 }
 
-static int in_range(int pin, int first, int count) {
-    return pin >= first && pin < first + count;
-}
-
 static void test_reserved_pins_stay_clear(void) {
     // D and E are never driven, so they must not overlap any pin the PIO
     // programs drive: data, row address, CLK, LAT, OE.
-    const int reserved[] = {PIN_D, PIN_E};
-    for (int i = 0; i < 2; i++) {
-        const int p = reserved[i];
-        CHECK(!in_range(p, PIN_R1, 6));
-        CHECK(!in_range(p, PIN_A, ROW_ADDR_PINS));
-        CHECK(p != PIN_CLK && p != PIN_LAT && p != PIN_OE);
-    }
+    CHECK(!PIN_IS_DRIVEN(PIN_D));
+    CHECK(!PIN_IS_DRIVEN(PIN_E));
+    // The driven set itself: first and last of each range.
+    CHECK(PIN_IS_DRIVEN(PIN_R1) && PIN_IS_DRIVEN(PIN_B2));
+    CHECK(PIN_IS_DRIVEN(PIN_A) && PIN_IS_DRIVEN(PIN_C));
+    CHECK(PIN_IS_DRIVEN(PIN_CLK) && PIN_IS_DRIVEN(PIN_LAT) &&
+          PIN_IS_DRIVEN(PIN_OE));
 }
 
 static void test_brightness_cap(void) {
