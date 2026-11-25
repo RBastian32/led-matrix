@@ -29,10 +29,24 @@ echo "== [3/4] host: ruff + pytest"
 echo "== [4/4] openscad syntax check"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-openscad -o "$tmp/enclosure.csg" enclosure/enclosure.scad 2>&1 | tee "$tmp/openscad.log"
-if grep -qE 'WARNING|ERROR' "$tmp/openscad.log"; then
-    echo "openscad reported a WARNING or ERROR" >&2
-    exit 1
-fi
+# Exports one part and fails unless openscad wrote a non-empty .csg with a
+# clean log: openscad can exit 0 without writing the file.
+scad_export() {
+    local part="$1" csg="$tmp/$1.csg" log="$tmp/$1.log"
+    if ! openscad -D "part=\"$part\"" -o "$csg" enclosure/enclosure.scad 2>&1 | tee "$log"; then
+        echo "openscad failed for part \"$part\"" >&2
+        exit 1
+    fi
+    if grep -qiE "WARNING|ERROR|Can't open file|export" "$log"; then
+        echo "openscad reported a WARNING, ERROR or export problem for part \"$part\"" >&2
+        exit 1
+    fi
+    if [[ ! -s "$csg" ]]; then
+        echo "openscad wrote no output for part \"$part\" at $csg" >&2
+        exit 1
+    fi
+}
+scad_export all
+scad_export preview
 
 echo "check.sh: all passed"
