@@ -1,8 +1,13 @@
 cmake_minimum_required(VERSION 3.13)
 
 set(PICO_PLATFORM rp2350)
-# Add the bundled boards to any caller-supplied -DPICO_BOARD_HEADER_DIRS.
-list(APPEND PICO_BOARD_HEADER_DIRS ${CMAKE_CURRENT_LIST_DIR}/boards)
+# Add the bundled boards to any caller-supplied PICO_BOARD_HEADER_DIRS. The SDK
+# reads the environment variable over the CMake one, so extend both.
+set(MATRIX_FW_BOARDS_DIR ${CMAKE_CURRENT_LIST_DIR}/boards)
+if (DEFINED ENV{PICO_BOARD_HEADER_DIRS})
+    set(ENV{PICO_BOARD_HEADER_DIRS} "$ENV{PICO_BOARD_HEADER_DIRS};${MATRIX_FW_BOARDS_DIR}")
+endif()
+list(APPEND PICO_BOARD_HEADER_DIRS ${MATRIX_FW_BOARDS_DIR})
 list(REMOVE_DUPLICATES PICO_BOARD_HEADER_DIRS)
 set(PICO_BOARD school_rp2350b CACHE STRING "Board type")
 
