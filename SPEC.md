@@ -3,12 +3,14 @@
 > Audience: an autonomous coder agent + reviewer agent loop. Read this whole file before writing code.
 > Sections marked **HUMAN-VERIFY** require the owner to look at the physical panel — agents cannot see it. Stop and ask at those checkpoints instead of guessing.
 > Values marked **[MEASURE]** or **[OWNER]** are unknown at spec time and must live in a config file, never hard-coded.
+>
+> **Revision 2026-11-25:** the panel is an Adafruit #420 (32×16, 6 mm pitch, 1:8 scan), not the 64×32 panel this spec first assumed. Sizes, scan, protocol and enclosure numbers below are updated. The screen layouts (§4.6 fallback, §5.6) were designed for 64×32 and are marked **[REDESIGN 32×16]**: each one is redesigned with the owner in its own milestone. Do not invent layouts ahead of that.
 
 ---
 
 ## 1. Goal
 
-A 64×32 RGB LED matrix driven by an RP2350 board that rotates through useful "screens": PC/GPU vitals, local-LLM status, live NFL scores, a clock, weather, countdowns, and more. Housed in a 3D-printed enclosure.
+A 32×16 RGB LED matrix (Adafruit #420, 6 mm pitch) driven by an RP2350 board that rotates through useful "screens": PC/GPU vitals, local-LLM status, live NFL scores, a clock, weather, countdowns, and more. Housed in a 3D-printed enclosure.
 
 ### Architecture decision: "dumb display, smart host"
 
@@ -16,7 +18,7 @@ A 64×32 RGB LED matrix driven by an RP2350 board that rotates through useful "s
 ┌──────────────── Host PC (Windows gaming rig or Mac) ────────────────┐
 │  matrixd (Python)                                                    │
 │   providers/  → poll data (psutil, NVML, Ollama, ESPN, Open-Meteo)   │
-│   screens/    → render 64×32 images with Pillow                      │
+│   screens/    → render 32×16 images with Pillow                      │
 │   scheduler   → decide which screen shows, handle takeovers          │
 │   transport   → send RGB565 frames over USB CDC serial               │
 └───────────────────────────────┬──────────────────────────────────────┘
@@ -27,14 +29,14 @@ A 64×32 RGB LED matrix driven by an RP2350 board that rotates through useful "s
 │   core0: USB CDC receive, packet parse, buffer swap, fallback screen │
 └───────────────────────────────┬──────────────────────────────────────┘
                                 │ HUB75 ribbon (16-pin IDC)
-                         64×32 RGB panel  ◄── separate 5 V supply
+                         32×16 RGB panel  ◄── separate 5 V supply
 ```
 
 Why: all screen logic lives in Python, where it is easy to iterate, unit-test, and simulate without hardware. The firmware stays small, and once it's stable, adding a screen never requires reflashing.
 
 ### Non-goals (v1)
 - No WiFi on the board. All internet data is fetched by the host.
-- No keypad, speaker, or LCD in this build (they stay on the old breadboard project).
+- No keypad, speaker, or LCD in this build (they stay on the old breadboard project). The owner has an Adafruit #1313 3" 8 Ω 1 W speaker (77.8 × 77.8 × 25.49 mm, tabs listed 60 mm apart); whether it joins a later version is undecided. Do not design for it in v1.
 - No on-device screen rendering beyond the fallback screen (§4.6).
 
 ---
@@ -86,8 +88,8 @@ led-matrix/
 | Item | Notes |
 |---|---|
 | RP2350 dev board | **[OWNER]** exact model (Pico 2 / Pimoroni / WeAct / other). Needs ≥14 free GPIO incl. a consecutive run of 6 for the data lines. |
-| 64×32 HUB75 RGB panel | Pitch **[MEASURE]**: measure pixel center-to-center. 3 mm → 192×96 mm, 4 mm → 256×128 mm, 5 mm → 320×160 mm. Scan almost certainly 1/16 (address lines A–D). |
-| 5 V power supply, ≥4 A (5 A recommended) | Panel only. A 64×32 panel at full white can draw ~4 A. |
+| Adafruit #420 16×32 HUB75 RGB panel (https://www.adafruit.com/product/420) | Landscape: 32 columns × 16 rows, 6 mm pitch, 1:8 scan (address lines A–C). Adafruit lists 192 × 96 × 12 mm overall. Mounting-hole pattern and fit dimensions are **[MEASURE]** (unverified). |
+| 5 V power supply, ≥2 A (4 A gives headroom) | Panel only. A 32×16 panel draws about a quarter of a 64×32 panel; check the #420 product page for its full-white current. |
 | Panel-mount DC barrel jack 5.5×2.1 mm | Enclosure input |
 | HUB75 16-pin IDC ribbon | Comes with the panel |
 | Perfboard (carrier board) | **Owner already has these.** Size and hole pattern **[MEASURE]**. See §3.5. |
@@ -112,8 +114,8 @@ The PIO programs require these groupings: **6 RGB data pins consecutive**, **row
 | R1 | GP0 | | A | GP6 |
 | G1 | GP1 | | B | GP7 |
 | B1 | GP2 | | C | GP8 |
-| R2 | GP3 | | D | GP9 |
-| G2 | GP4 | | (E, unused at 1/16 scan) | GP10, reserved |
+| R2 | GP3 | | (D, unused at 1:8 scan) | GP9, reserved |
+| G2 | GP4 | | (E, unused at 1:8 scan) | GP10, reserved |
 | B2 | GP5 | | CLK | GP11 |
 | | | | LAT / STB | GP12 |
 | | | | OE | GP13 |
@@ -160,8 +162,8 @@ Breadboard jumpers come loose inside an enclosure, so once M2 works the electron
 
 ### 4.2 Display engine (core1)
 - PIO-driven HUB75 using binary code modulation (BCM), based on the Pico SDK `pio/hub75` example (BSD-3, keep the license header).
-- Panel size and scan come from `config.h` (`PANEL_W=64`, `PANEL_H=32`, `SCAN_ROWS=16`).
-- Internal framebuffer: 64×32 RGB888, **double-buffered**. Swap only between full refresh passes, so frames never tear.
+- Panel size and scan come from `config.h` (`PANEL_W=32`, `PANEL_H=16`, `SCAN_ROWS=8`).
+- Internal framebuffer: 32×16 RGB888, **double-buffered**. Swap only between full refresh passes, so frames never tear.
 - Gamma correction via a 256-entry LUT (γ≈2.2) applied on buffer swap, not per refresh.
 - Global brightness 0–100 % (scaled by `MAX_BRIGHTNESS`) via OE timing / BCM weighting.
 - Refresh rate ≥ 200 Hz at 8-bit color depth, so there's no flicker on camera at normal shutter speeds. Log the measured rate over USB on boot.
@@ -183,7 +185,7 @@ crc16 = CRC-16/CCITT-FALSE over type, len, and payload
 |---|---|---|---|
 | `0x01 HELLO` | host→dev | none | Device replies `0x81 INFO` |
 | `0x81 INFO` | dev→host | `u8 proto_ver, u16 w, u16 h, u8 fw_major, u8 fw_minor, u16 refresh_hz` | |
-| `0x02 FRAME` | host→dev | 64×32×2 bytes, RGB565, row-major, top-left origin | Write to back buffer, then swap |
+| `0x02 FRAME` | host→dev | 32×16×2 = 1024 bytes, RGB565, row-major, top-left origin | Write to back buffer, then swap |
 | `0x03 BRIGHTNESS` | host→dev | `u8 0–100` | |
 | `0x04 TIME_SYNC` | host→dev | `u32 unix_seconds, i16 utc_offset_minutes` | Used by the fallback clock |
 | `0x05 PING` | host→dev | none | Device replies `0x85 PONG` |
@@ -191,12 +193,14 @@ crc16 = CRC-16/CCITT-FALSE over type, len, and payload
 
 - The parser is a resync-capable state machine: after any error it hunts for the next `0xA5 0x5A`.
 - `protocol.c` has no SDK dependencies, so `firmware/test/` can compile it with host gcc and unit-test it (valid packets, corrupted CRC, split reads, garbage between packets, max-length payloads).
-- Must sustain ≥30 FPS (≈123 KB/s) without dropped frames.
+- Must sustain ≥30 FPS (≈31 KB/s) without dropped frames.
 
 ### 4.5 Watchdog
 - Enable the hardware watchdog. A hung core0 reboots the board within 2 s.
 
-### 4.6 Fallback screen
+### 4.6 Fallback screen **[REDESIGN 32×16]**
+> The text below was written for 64×32: `HH:MM` at 5×7 ×2 is 58 px wide and does not fit 32 px. The behaviour (when it shows, what it shows) stands; the layout is redesigned with the owner.
+
 - If no `FRAME` arrives for 5 s, show the fallback screen:
   - If time has been synced: `HH:MM` clock (5×7 font, scaled ×2) plus a dim "NO HOST" line.
   - Otherwise: a slow-breathing "WAITING FOR HOST" message and the chip temperature (on-die temp sensor).
@@ -224,7 +228,7 @@ python matrixctl.py say "build passed" | timer 25m | pin nfl_live | unpin | brig
 - Frame rate: 10 FPS by default, 30 FPS during animations. Skip sending when a frame is identical to the previous one, but send at least 1 frame/s as a keepalive.
 
 ### 5.3 Rendering toolkit (`render/`)
-- Canvas = Pillow `Image("RGB", (64, 32))`. One helper converts it to RGB565 bytes.
+- Canvas = Pillow `Image("RGB", (PANEL_W, PANEL_H))` from config, i.e. (32, 16). One helper converts it to RGB565 bytes.
 - Pixel fonts are hand-defined in Python (no third-party font files): `tiny 3×5`, `small 4×6`, `normal 5×7`, `big 7×13` digits (for the clock).
 - Widgets: `text(x, y, s, font, color, align)`, `hbar(x, y, w, h, frac, color_ramp)`, `sparkline(x, y, w, h, series)`, `scroll_text(...)` (stateful marquee), `icon(name)` with 8×8 icons drawn as Python literals (sun, cloud, rain, snow, football, gpu, cpu, brain, clock, bell).
 - Color helpers: `ensure_visible(hex)` boosts dark team colors to a minimum luminance on black. Without it, the Titans' and Bears' navy blues are invisible on the panel.
@@ -261,7 +265,9 @@ ESPN fields used (all optional; guard each one):
 - **Night mode**: between `quiet_hours.start`/`end`, brightness drops to `quiet_hours.brightness`, rotation is clock only, and NFL takeovers still work but without flashing.
 - Transitions: 6-frame horizontal wipe. Can be disabled in config.
 
-### 5.6 Screens (64×32 layouts; x→, y↓)
+### 5.6 Screens (x→, y↓) **[REDESIGN 32×16]**
+> Every layout below was drawn for 64×32 (4× the pixels of the real panel). The list of screens and what data each shows still stands; the pixel layouts are redesigned with the owner in M4–M6, and some screens may be cut or split into pages.
+
 
 1. **`clock`**: big 7×13 `HH:MM` centered (y 2–14), weekday + date in small font (y 18), and a 1-px seconds progress bar at y 31. Colon blinks at 1 Hz.
 2. **`vitals`**: four rows (CPU, GPU, RAM, GPU°C), each `LABEL [bar] value` in tiny font. Bars use a green→yellow→red ramp. Alt page (every other cycle): 60-second CPU and GPU sparklines.
@@ -321,12 +327,12 @@ screens = ["clock", "vitals", "local_ai", "weather", "countdowns", "nfl_next", "
 - **Carrier tray**: standoffs on the inside back wall for the **perfboard carrier** (§3.5), not the bare board. Perfboard size and mounting holes are parameters **[MEASURE]**. If the perfboard has no holes, the owner drills them, or the tray uses printed edge clips instead. The standoffs are tall enough (≥5 mm) to clear solder joints underneath. Position the carrier so the RP2350 board, plugged into its socket, lines up its USB-C with a rear cutout (USB-C cutout 12×7 mm with chamfer, so a fat cable plug fits).
 - Rear cutouts: USB-C, DC barrel jack (hole Ø **[MEASURE]** for the jack bought, default 8 mm), and vent slots (top and bottom, for convection).
 - **Stand**: an integrated rear foot giving a 12° tilt back (`tilt_deg`), plus two keyhole slots for wall mounting.
-- **Split for printing**: if any part's footprint exceeds `bed_size - 10` (bed = 256 mm), split it into left/right halves with a tongue-and-groove seam, 2 alignment pin holes (Ø3 mm, for filament or dowels), and 2 M3 bolt tabs with heat-set inserts. A 64×32 panel at P4 (256 mm wide) **must** be split; P5 obviously too.
+- **Split for printing**: if any part's footprint exceeds `bed_size - 10` (bed = 256 mm), split it into left/right halves with a tongue-and-groove seam, 2 alignment pin holes (Ø3 mm, for filament or dowels), and 2 M3 bolt tabs with heat-set inserts. The #420 panel (192 mm wide) probably fits unsplit; the bounding-box check decides, from the real outer dimensions.
 
 ### 6.2 Parameters (top of `enclosure.scad`)
 ```
-pitch = 4;              // [MEASURE] mm; panel_w = 64*pitch, panel_h = 32*pitch unless overridden
-panel_w = 64*pitch; panel_h = 32*pitch; panel_t = 14;   // [MEASURE] thickness incl. rear plastic
+pitch = 6;              // Adafruit #420; panel_w = 32*pitch, panel_h = 16*pitch unless overridden
+panel_w = 32*pitch; panel_h = 16*pitch; panel_t = 12;   // Adafruit-listed 12 mm; [MEASURE] to confirm
 panel_hole_pattern = [...];                               // [MEASURE]
 wall = 2.4; lip = 3; clearance = 0.3;
 diffuser_grid = true; grid_depth = 6; grid_wall = 0.6; acrylic_slot = 0; // 0 = none
@@ -381,7 +387,7 @@ Work strictly in order. Each milestone ends with tests passing **and** reviewer 
 ---
 
 ## 8. Testing rules
-- Every screen has golden PNG tests at 1× (64×32). Golden images are regenerated only with `pytest --update-golden`, and the reviewer must look at the diff PNG for every regenerated golden.
+- Every screen has golden PNG tests at 1× (32×16). Golden images are regenerated only with `pytest --update-golden`, and the reviewer must look at the diff PNG for every regenerated golden.
 - Providers are tested only against fixtures. Tests never hit the network.
 - Firmware logic that can be host-compiled (protocol, crc, gamma LUT, font) has gcc unit tests.
 - Simulate time with an injectable clock. No `time.sleep` in tests.
@@ -393,13 +399,13 @@ Work strictly in order. Each milestone ends with tests passing **and** reviewer 
 - [ ] Brightness cap enforced in firmware, not just in the host
 - [ ] Control socket bound to 127.0.0.1 only
 - [ ] No third-party fonts/icons/assets without license; Pico SDK example license header retained
-- [ ] Text fits in 64 px: tests assert no glyph is clipped for the longest realistic strings (e.g. `JAX 38`, `OT 10:00`, `4th & Goal`)
+- [ ] Text fits in 32 px: tests assert no glyph is clipped for the longest realistic strings (e.g. `JAX 38`, `OT 10:00`, `4th & Goal`)
 - [ ] Golden-image diffs reviewed visually
 - [ ] HUMAN-VERIFY checkpoints were actually confirmed, not assumed
 
 ## 10. Open items for the owner (fill before / during M1)
 1. Exact RP2350 board model and whether the panel is already wired (and to which GPIOs).
-2. Panel pitch, thickness, and rear mounting-hole pattern (measure with calipers).
+2. Panel: Adafruit #420, 6 mm pitch ✅. Still needed: thickness and rear mounting-hole pattern, measured with calipers.
 3. Favorite NFL team (ESPN abbreviation).
 4. Which machine the USB cable plugs into (the Windows rig gives GPU + Ollama stats; a Mac gives CPU/RAM only).
 5. Heat-set insert size (M2/M2.5/M3) and length, plus the screw sizes and lengths on hand.
