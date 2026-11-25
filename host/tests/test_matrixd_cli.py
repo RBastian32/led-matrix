@@ -1,5 +1,4 @@
 import pytest
-
 from matrixd.__main__ import main
 
 SUBCOMMANDS = ["run", "sim", "send-test", "list-ports"]
