@@ -1,5 +1,5 @@
 import pytest
-from matrixd.__main__ import main
+from matrixd.__main__ import build_parser, main
 
 SUBCOMMANDS = ["run", "sim", "send-test", "list-ports"]
 
@@ -32,20 +32,13 @@ def test_subcommand_is_not_implemented_yet(argv, capsys):
 
 
 def test_sim_scale_defaults_to_12():
-    from matrixd.__main__ import build_parser
-
     args = build_parser().parse_args(["sim"])
     assert args.scale == 12
     assert args.out is None
 
 
-def test_send_test_requires_pattern():
+@pytest.mark.parametrize("argv", [[], ["send-test"]])
+def test_missing_arguments_are_an_error(argv):
     with pytest.raises(SystemExit) as exc:
-        main(["send-test"])
-    assert exc.value.code == 2
-
-
-def test_no_subcommand_is_an_error():
-    with pytest.raises(SystemExit) as exc:
-        main([])
+        main(argv)
     assert exc.value.code == 2
