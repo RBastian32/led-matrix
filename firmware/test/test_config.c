@@ -5,9 +5,11 @@
 #include "test_runner.h"
 
 static void test_panel_geometry(void) {
-    CHECK(PANEL_W == 64);
-    CHECK(PANEL_H == 32);
-    CHECK(SCAN_ROWS == 16);
+    // Relations only: the panel sizes themselves live in config.h.
+    CHECK(PANEL_W > 0);
+    CHECK(PANEL_H == 2 * SCAN_ROWS);  // Two rows lit per scan address.
+    // Address pins A..D select one of SCAN_ROWS rows.
+    CHECK(SCAN_ROWS == 1 << (PIN_D - PIN_A + 1));
 }
 
 static void test_brightness_cap(void) {
