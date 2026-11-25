@@ -1,0 +1,4 @@
+.venv/
+firmware/build/
+enclosure/exports/*.stl
+**/__pycache__/
