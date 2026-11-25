@@ -5,9 +5,9 @@
 #include "test_runner.h"
 
 static void test_panel_geometry(void) {
-    // Relations only: the panel sizes themselves live in config.h.
+    // Relations only: the panel sizes themselves live in config.h, which
+    // also static-asserts PANEL_H == 2 * SCAN_ROWS.
     CHECK(PANEL_W > 0);
-    CHECK(PANEL_H == 2 * SCAN_ROWS);  // Two rows lit per scan address.
     // Address pins A..D select one of SCAN_ROWS rows.
     CHECK(SCAN_ROWS == 1 << (PIN_D - PIN_A + 1));
 }
