@@ -1,7 +1,21 @@
 # matrix_fw
 
 Firmware for the RP2350 HUB75 display (see `../SPEC.md`). Pico SDK 2.x,
-`PICO_PLATFORM=rp2350`, `PICO_BOARD` defaults to `pico2`.
+`PICO_PLATFORM=rp2350`, `PICO_BOARD` defaults to `school_rp2350b`.
+
+## Board
+
+The target is a custom school board with an RP2350B (QFN80, 48 GPIO). The SDK
+has no board file for it, so `boards/school_rp2350b.h` describes it: RP2350B,
+12 MHz crystal, 2 MB flash (a conservative guess), and no default UART, LED,
+I2C or SPI pins, because UART0 on GP0/GP1 would clash with the panel's R1/G1.
+`CMakeLists.txt` adds `boards/` to `PICO_BOARD_HEADER_DIRS` and defaults
+`PICO_BOARD` to `school_rp2350b`. The board is flashed over USB in BOOTSEL
+mode, as below.
+
+If `firmware/build` was configured earlier with `PICO_BOARD=pico2`, delete
+`firmware/build` before you build again: CMake keeps the old board in its
+cache.
 
 ## Toolchain
 

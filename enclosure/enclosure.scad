@@ -1,8 +1,8 @@
 // Parametric enclosure for the RP2350 HUB75 stats display (see ../SPEC.md §6).
 // M0 stub: the parameter block is final; the geometry arrives with M7.
 
-pitch = 4;              // [MEASURE] mm; panel_w = 64*pitch, panel_h = 32*pitch unless overridden
-panel_w = 64*pitch; panel_h = 32*pitch; panel_t = 14;   // [MEASURE] thickness incl. rear plastic
+pitch = 6;              // Adafruit #420; panel_w = 32*pitch, panel_h = 16*pitch unless overridden
+panel_w = 32*pitch; panel_h = 16*pitch; panel_t = 12;   // Adafruit-listed 12 mm; [MEASURE] to confirm
 panel_hole_pattern = [];                                  // [MEASURE]
 wall = 2.4; lip = 3; clearance = 0.3;
 diffuser_grid = true; grid_depth = 6; grid_wall = 0.6; acrylic_slot = 0; // 0 = none

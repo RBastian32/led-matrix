@@ -8,8 +8,34 @@ static void test_panel_geometry(void) {
     // Relations only: the panel sizes themselves live in config.h, which
     // also static-asserts PANEL_H == 2 * SCAN_ROWS.
     CHECK(PANEL_W > 0);
-    // Address pins A..D select one of SCAN_ROWS rows.
-    CHECK(SCAN_ROWS == 1 << (PIN_D - PIN_A + 1));
+    // ROW_ADDR_PINS address pins from PIN_A select one of SCAN_ROWS rows.
+    CHECK(SCAN_ROWS == 1 << ROW_ADDR_PINS);
+    CHECK(SCAN_ROWS * 2 == PANEL_H);
+}
+
+static void test_address_pins_consecutive(void) {
+    const int addr[] = {PIN_A, PIN_B, PIN_C};
+    const int n = (int)(sizeof addr / sizeof addr[0]);
+    CHECK(n == ROW_ADDR_PINS);
+    for (int i = 0; i < n; i++) {
+        CHECK(addr[i] == PIN_A + i);
+    }
+}
+
+static int in_range(int pin, int first, int count) {
+    return pin >= first && pin < first + count;
+}
+
+static void test_reserved_pins_stay_clear(void) {
+    // D and E are never driven, so they must not overlap any pin the PIO
+    // programs drive: data, row address, CLK, LAT, OE.
+    const int reserved[] = {PIN_D, PIN_E};
+    for (int i = 0; i < 2; i++) {
+        const int p = reserved[i];
+        CHECK(!in_range(p, PIN_R1, 6));
+        CHECK(!in_range(p, PIN_A, ROW_ADDR_PINS));
+        CHECK(p != PIN_CLK && p != PIN_LAT && p != PIN_OE);
+    }
 }
 
 static void test_brightness_cap(void) {
@@ -44,6 +70,8 @@ static void test_quirk_flags_are_boolean(void) {
 
 int main(void) {
     RUN_TEST(test_panel_geometry);
+    RUN_TEST(test_address_pins_consecutive);
+    RUN_TEST(test_reserved_pins_stay_clear);
     RUN_TEST(test_brightness_cap);
     RUN_TEST(test_clock_divider);
     RUN_TEST(test_pin_map);

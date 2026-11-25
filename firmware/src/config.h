@@ -16,20 +16,24 @@
 #define PIN_R2 3
 #define PIN_G2 4
 #define PIN_B2 5
-// Row address pins: consecutive GPIOs starting at PIN_A.
+// Row address pins: ROW_ADDR_PINS consecutive GPIOs starting at PIN_A.
+#define ROW_ADDR_PINS 3  // A, B, C
 #define PIN_A 6
 #define PIN_B 7
 #define PIN_C 8
+// RESERVED: never configured or driven. The Adafruit #420 ties HUB75 D to
+// GND inside the panel, so firmware must never drive GP9; E is unused at 1:8.
 #define PIN_D 9
-#define PIN_E 10  // Reserved; unused at 1/16 scan.
+#define PIN_E 10
 #define PIN_CLK 11
 #define PIN_LAT 12  // LAT / STB
 #define PIN_OE 13   // Must directly follow PIN_LAT.
 
 // Panel geometry (SPEC §4.2).
-#define PANEL_W 64
-#define PANEL_H 32
-#define SCAN_ROWS 16  // 1/16 scan: two rows lit per address.
+// Adafruit #420: 32 columns x 16 rows in landscape.
+#define PANEL_W 32
+#define PANEL_H 16
+#define SCAN_ROWS 8  // 1:8 scan: two rows lit per address.
 
 // Brightness cap in percent; host brightness 0-100 is scaled by this.
 #define MAX_BRIGHTNESS 40
@@ -49,9 +53,19 @@ _Static_assert(PIN_G1 == PIN_R1 + 1 && PIN_B1 == PIN_R1 + 2 &&
                    PIN_R2 == PIN_R1 + 3 && PIN_G2 == PIN_R1 + 4 &&
                    PIN_B2 == PIN_R1 + 5,
                "RGB data pins R1,G1,B1,R2,G2,B2 must be consecutive");
-_Static_assert(PIN_B == PIN_A + 1 && PIN_C == PIN_A + 2 && PIN_D == PIN_A + 3,
-               "Row address pins A,B,C,D must be consecutive");
+_Static_assert(PIN_B == PIN_A + 1 && PIN_C == PIN_A + 2,
+               "Row address pins A,B,C must be consecutive");
+_Static_assert(SCAN_ROWS == 1 << ROW_ADDR_PINS,
+               "SCAN_ROWS must equal 1 << ROW_ADDR_PINS");
 _Static_assert(PIN_OE == PIN_LAT + 1, "OE must be LAT + 1");
 _Static_assert(SCAN_ROWS * 2 == PANEL_H, "SCAN_ROWS * 2 must equal PANEL_H");
+
+// The reserved pins D and E must stay clear of every driven pin.
+#define PIN_IN_RANGE(p, first, count) ((p) >= (first) && (p) < (first) + (count))
+#define PIN_IS_DRIVEN(p)                                               \
+    (PIN_IN_RANGE(p, PIN_R1, 6) || PIN_IN_RANGE(p, PIN_A, ROW_ADDR_PINS) || \
+     (p) == PIN_CLK || (p) == PIN_LAT || (p) == PIN_OE)
+_Static_assert(!PIN_IS_DRIVEN(PIN_D), "Reserved PIN_D overlaps a driven pin");
+_Static_assert(!PIN_IS_DRIVEN(PIN_E), "Reserved PIN_E overlaps a driven pin");
 
 #endif
