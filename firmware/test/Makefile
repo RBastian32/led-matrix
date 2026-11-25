@@ -1,6 +1,6 @@
 # Host-gcc unit tests for SDK-free firmware code. Run: make -C led-matrix/firmware/test
 CC := gcc
-CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O1 -MMD -MP
+CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O1
 BUILD := build
 TESTS := test_config
 
@@ -9,7 +9,7 @@ all: $(addprefix $(BUILD)/,$(TESTS))
 	@for t in $^; do echo "== $$t"; $$t || exit 1; done
 
 $(BUILD)/%: %.c | $(BUILD)
-	$(CC) $(CFLAGS) -o $@ $<
+	$(CC) $(CFLAGS) -MMD -MP -o $@ $<
 
 -include $(wildcard $(BUILD)/*.d)
 
