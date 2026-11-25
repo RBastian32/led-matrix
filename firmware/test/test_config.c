@@ -1,4 +1,6 @@
 // Checks the panel constants in ../src/config.h (SPEC §3.3, §4.2).
+// The pin grouping rules are _Static_asserts in config.h, so a config that
+// breaks them fails to compile this test.
 #include "../src/config.h"
 #include "test_runner.h"
 
@@ -6,7 +8,6 @@ static void test_panel_geometry(void) {
     CHECK(PANEL_W == 64);
     CHECK(PANEL_H == 32);
     CHECK(SCAN_ROWS == 16);
-    CHECK(SCAN_ROWS * 2 == PANEL_H);
 }
 
 static void test_brightness_cap(void) {
@@ -24,14 +25,12 @@ static void test_pin_map(void) {
                         PIN_LAT, PIN_OE};
     const int n = (int)(sizeof pins / sizeof pins[0]);
     for (int i = 0; i < n; i++) {
+        // 29 is the last GPIO on the RP2350A (SDK NUM_BANK0_GPIOS is 30).
         CHECK(pins[i] >= 0 && pins[i] <= 29);
         for (int j = i + 1; j < n; j++) {
             CHECK(pins[i] != pins[j]);
         }
     }
-    CHECK(PIN_OE == PIN_LAT + 1);
-    CHECK(PIN_B2 == PIN_R1 + 5);
-    CHECK(PIN_D == PIN_A + 3);
 }
 
 static void test_quirk_flags_are_boolean(void) {
