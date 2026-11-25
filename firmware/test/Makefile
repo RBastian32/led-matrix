@@ -6,7 +6,7 @@ TESTS := test_config
 
 .PHONY: all clean
 all: $(addprefix $(BUILD)/,$(TESTS))
-	@for t in $^; do echo "== $$t"; ./$$t || exit 1; done
+	@for t in $^; do echo "== $$t"; $$t || exit 1; done
 
 $(BUILD)/%: %.c | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $<
