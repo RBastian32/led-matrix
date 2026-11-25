@@ -32,7 +32,8 @@ trap 'rm -rf "$tmp"' EXIT
 # Exports one part and fails unless openscad wrote a non-empty .csg with a
 # clean log: openscad can exit 0 without writing the file.
 scad_export() {
-    local part="$1" csg="$tmp/$1.csg" log="$tmp/$1.log"
+    local part="$1"
+    local csg="$tmp/$part.csg" log="$tmp/$part.log"
     if ! openscad -D "part=\"$part\"" -o "$csg" enclosure/enclosure.scad 2>&1 | tee "$log"; then
         echo "openscad failed for part \"$part\"" >&2
         exit 1
