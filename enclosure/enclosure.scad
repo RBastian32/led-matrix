@@ -22,13 +22,8 @@ screw_d = 3.2;          // clearance hole for the screw
 screw_len = 10;         // [OWNER] available screw length; joints are designed to fit it
 part = "all";           // "bezel_left","bezel_right","shell_left","shell_right","grid_*","preview"
 
-// Placeholder: the panel outline as a thin plate.
-module placeholder() {
-    cube([panel_w, panel_h, 1]);
-}
-
 if (part == "all" || part == "preview") {
-    placeholder();
+    cube([panel_w, panel_h, 1]); // placeholder: the panel outline as a thin plate
 } else {
     echo(str("part \"", part, "\": not implemented"));
 }

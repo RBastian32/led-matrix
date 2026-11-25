@@ -23,11 +23,7 @@ echo "== [3/4] host: ruff + pytest"
 echo "== [4/4] openscad syntax check"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-openscad -o "$tmp/enclosure.csg" enclosure/enclosure.scad >"$tmp/openscad.log" 2>&1 || {
-    cat "$tmp/openscad.log"
-    exit 1
-}
-cat "$tmp/openscad.log"
+openscad -o "$tmp/enclosure.csg" enclosure/enclosure.scad 2>&1 | tee "$tmp/openscad.log"
 if grep -qE 'WARNING|ERROR' "$tmp/openscad.log"; then
     echo "openscad reported a WARNING or ERROR" >&2
     exit 1
