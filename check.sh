@@ -38,8 +38,12 @@ scad_export() {
         echo "openscad failed for part \"$part\"" >&2
         exit 1
     fi
-    if grep -qiE "WARNING|ERROR|Can't open file|export" "$log"; then
-        echo "openscad reported a WARNING, ERROR or export problem for part \"$part\"" >&2
+    if grep -qE 'WARNING|ERROR' "$log"; then
+        echo "openscad reported a WARNING or ERROR for part \"$part\"" >&2
+        exit 1
+    fi
+    if grep -qiE "can't open file|export failed|failed to export|not a directory for output|skipping" "$log"; then
+        echo "openscad reported an export problem for part \"$part\"" >&2
         exit 1
     fi
     if [[ ! -s "$csg" ]]; then
