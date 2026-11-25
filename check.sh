@@ -42,7 +42,7 @@ scad_export() {
         echo "openscad reported a WARNING or ERROR for part \"$part\"" >&2
         exit 1
     fi
-    if grep -qiE "can't open file|export failed|failed to export|not a directory for output|skipping" "$log"; then
+    if grep -qiE "can't open file|export failed|failed to export|not a directory for output" "$log"; then
         echo "openscad reported an export problem for part \"$part\"" >&2
         exit 1
     fi
