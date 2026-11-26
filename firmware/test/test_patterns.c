@@ -145,6 +145,7 @@ static void test_sequence(void) {
         {PANEL_W * PANEL_H, 10, WHITE, BLACK},  // moving dot
     };
     const int n = (int)(sizeof expected / sizeof expected[0]);
+    const int n_solids = 4;  // the first four entries
     CHECK(pattern_count() == n);
     for (int i = 0; i < n; i++) {
         CHECK(pattern_steps(i) == expected[i].steps);
@@ -152,11 +153,9 @@ static void test_sequence(void) {
         pattern_draw(i, 0, fb);
         CHECK(fb[0][0] == expected[i].at_0_0);
         CHECK(fb[0][PANEL_W - 1] == expected[i].at_0_last);
-    }
-    // Solids fill the panel.
-    for (int i = 0; i < 4; i++) {
-        pattern_draw(i, 0, fb);
-        CHECK(fb[PANEL_H - 1][PANEL_W - 1] == expected[i].at_0_0);
+        if (i < n_solids) {  // solids fill the panel
+            CHECK(fb[PANEL_H - 1][PANEL_W - 1] == expected[i].at_0_0);
+        }
     }
     // Step 1 of the checkerboard is the inverse.
     pattern_draw(6, 1, fb);

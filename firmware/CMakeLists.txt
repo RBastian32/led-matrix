@@ -34,6 +34,10 @@ set_source_files_properties(${MATRIX_FW_SOURCES} PROPERTIES
 target_link_libraries(matrix_fw pico_stdlib pico_multicore hardware_pio)
 
 pico_enable_stdio_usb(matrix_fw 1)
+# Drop USB output at once when the host does not drain it, instead of blocking
+# up to the SDK default of 500 ms: a blocked printf would hold the pattern loop,
+# for example the moving dot's 10 ms steps.
+target_compile_definitions(matrix_fw PRIVATE PICO_STDIO_USB_STDOUT_TIMEOUT_US=0)
 pico_enable_stdio_uart(matrix_fw 0)
 
 pico_add_extra_outputs(matrix_fw)
