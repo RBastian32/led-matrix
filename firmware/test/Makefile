@@ -4,7 +4,8 @@ CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O1
 LDLIBS := -lm
 BUILD := build
 SRC := ../src
-TESTS := test_config test_gamma test_brightness test_patterns test_frame
+TESTS := test_config test_gamma test_brightness test_patterns test_frame \
+	test_protocol
 BINS := $(addprefix $(BUILD)/,$(TESTS))
 
 .PHONY: all clean
@@ -16,6 +17,7 @@ $(BUILD)/test_gamma: $(BUILD)/gamma.o
 $(BUILD)/test_brightness: $(BUILD)/brightness.o
 $(BUILD)/test_patterns: $(BUILD)/patterns.o
 $(BUILD)/test_frame: $(BUILD)/frame.o $(BUILD)/gamma.o
+$(BUILD)/test_protocol: $(BUILD)/protocol.o $(BUILD)/crc16.o
 
 # Links only objects: a .d file may add sources and headers as prerequisites.
 $(BINS): $(BUILD)/%: $(BUILD)/%.o
