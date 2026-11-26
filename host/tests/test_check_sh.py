@@ -37,7 +37,11 @@ def run_check(tmp_path, cached_board, env_board=None):
     if env_board is not None:
         env["PICO_BOARD"] = env_board
     result = subprocess.run(
-        ["bash", str(tmp_path / "check.sh")], env=env, capture_output=True, text=True
+        ["bash", str(tmp_path / "check.sh")],
+        check=False,
+        env=env,
+        capture_output=True,
+        text=True,
     )
     return result, build
 
