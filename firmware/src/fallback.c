@@ -32,7 +32,18 @@ void fallback_format_time(char out[6], int32_t seconds_of_day, bool h24) {
         hour %= 12;
         hour = hour ? hour : 12;
     }
-    snprintf(out, 6, h24 ? "%02d:%02d" : "%d:%02d", hour, minutes % 60);
+    const int minute = minutes % 60;
+    // Write the digits directly: snprintf cannot know that hour < 24, and
+    // GCC's -Wformat-truncation rejects it into 6 bytes.
+    char *p = out;
+    if (h24 || hour >= 10) {
+        *p++ = (char)('0' + hour / 10);
+    }
+    *p++ = (char)('0' + hour % 10);
+    *p++ = ':';
+    *p++ = (char)('0' + minute / 10);
+    *p++ = (char)('0' + minute % 10);
+    *p = '\0';
 }
 
 void fallback_format_temp(char out[6], int temp_c) {
