@@ -14,10 +14,9 @@ void hub75_init(void);
 // The back buffer, owned by core0: draw into it, then call hub75_swap().
 rgb_t (*hub75_back_buffer(void))[PANEL_W];
 
-// Builds the displayed buffer from the back buffer (gamma, quirk flags) and
-// hands it to core1, which shows it from its next full refresh pass, so
-// frames never tear. Blocks until core1 has switched; the back buffer keeps
-// its content.
+// Asks core1 to rebuild the displayed buffer from the back buffer (gamma,
+// quirk flags) after its current full refresh pass, so frames never tear.
+// Blocks until core1 has built it; the back buffer keeps its content.
 void hub75_swap(void);
 
 // Requested brightness 0-100; the panel runs at pct * MAX_BRIGHTNESS / 100.

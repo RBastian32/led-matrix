@@ -7,6 +7,7 @@
 ; Changed for matrix_fw: hub75_row adds a dark period after each OEn pulse,
 ; so a BCM slot has a fixed length at any brightness, both init helpers
 ; take a PIO clock divider, and set_shift marks its unused `sm` parameter.
+; The BSD-3-Clause terms are in LICENSE-pico-examples.TXT in this directory.
 ;
 .pio_version 0 // only requires PIO version 0
 

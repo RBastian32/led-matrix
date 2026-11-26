@@ -6,7 +6,8 @@
 
 // Source: the refresh loop follows main() in Raspberry Pi pico-examples
 // pio/hub75/hub75.c, tag sdk-2.2.0, moved to core1 and changed for
-// double buffering, the dark period and brightness.
+// double buffering, the dark period and brightness. The BSD-3-Clause terms
+// are in LICENSE-pico-examples.TXT in this directory.
 
 #include "hub75.h"
 
@@ -27,13 +28,11 @@ static uint data_prog_offs;
 
 static uint8_t gamma_lut[256];
 
-// Drawn by core0.
+// The two framebuffers: core0 draws into `back`; core1 shows `front`, in
+// PIO word format. Core1 rebuilds `front` from `back` between full passes
+// when hub75_swap() asks it to through the inter-core FIFO.
 static rgb_t back[PANEL_H][PANEL_W];
-// Displayed buffers in PIO word format. Core1 shows front[shown]; core0
-// builds the other one in hub75_swap() and hands it over through the
-// inter-core FIFO.
-static uint32_t front[2][PANEL_H][PANEL_W];
-static volatile uint32_t shown;
+static uint32_t front[PANEL_H][PANEL_W];
 static const uint32_t dark_row[PANEL_W];
 
 static volatile int level;
@@ -69,19 +68,21 @@ static void refresh_bitplane(const uint32_t (*fb)[PANEL_W], int row,
 
 static void core1_refresh(void) {
     while (true) {
-        const uint32_t (*fb)[PANEL_W] =
-            (const uint32_t(*)[PANEL_W])front[shown];
         const int lvl = level;
         for (int row = 0; row < SCAN_ROWS; ++row) {
             for (unsigned bit = 0; bit < BCM_BITS; ++bit) {
-                refresh_bitplane(fb, row, bit, bcm_on_cycles(bit, lvl));
+                refresh_bitplane((const uint32_t(*)[PANEL_W])front, row, bit,
+                                 bcm_on_cycles(bit, lvl));
             }
         }
         refresh_passes = refresh_passes + 1;
-        // Switch buffers only between full passes, so frames never tear.
+        // Apply a swap only between full passes, so frames never tear. The
+        // panel stays dark while the build runs (once per swap).
         if (multicore_fifo_rvalid()) {
-            shown = multicore_fifo_pop_blocking();
-            multicore_fifo_push_blocking(shown);
+            const uint32_t req = multicore_fifo_pop_blocking();
+            frame_build(front, (const rgb_t(*)[PANEL_W])back,
+                        QUIRKS_FROM_CONFIG, gamma_lut);
+            multicore_fifo_push_blocking(req);
         }
     }
 }
@@ -105,13 +106,9 @@ void hub75_init(void) {
 rgb_t (*hub75_back_buffer(void))[PANEL_W] { return back; }
 
 void hub75_swap(void) {
-    // core1 only reads `shown` and writes it in reply to this core, so the
-    // other buffer is free until the reply below.
-    const uint32_t spare = shown ^ 1u;
-    frame_build(front[spare], (const rgb_t(*)[PANEL_W])back,
-                QUIRKS_FROM_CONFIG, gamma_lut);
-    __dmb();  // the built frame is visible before core1 switches to it
-    multicore_fifo_push_blocking(spare);
+    __dmb();  // the drawn frame is visible before core1 reads it
+    multicore_fifo_push_blocking(0);
+    // Core1 reads `back` until it replies, so core0 must not draw before.
     multicore_fifo_pop_blocking();
 }
 

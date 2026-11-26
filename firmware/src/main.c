@@ -6,7 +6,20 @@
 #include "patterns.h"
 #include "pico/stdlib.h"
 
+#define BANNER_MS 1000
 #define REFRESH_LOG_MS 5000
+
+// Prints the version banner once every BANNER_MS, as before M1: USB stdio
+// drops writes while no host has the port open, so a single banner at boot
+// would be lost.
+static void print_banner(void) {
+    static absolute_time_t next_banner;
+    if (!time_reached(next_banner)) {
+        return;
+    }
+    printf("matrix_fw %d.%d\n", FW_VERSION_MAJOR, FW_VERSION_MINOR);
+    next_banner = make_timeout_time_ms(BANNER_MS);
+}
 
 // Prints refresh_hz=<n> once every REFRESH_LOG_MS.
 static void log_refresh_rate(void) {
@@ -28,7 +41,6 @@ static void log_refresh_rate(void) {
 
 int main(void) {
     stdio_init_all();
-    printf("matrix_fw %d.%d\n", FW_VERSION_MAJOR, FW_VERSION_MINOR);
     hub75_init();
 
     while (true) {
@@ -38,6 +50,7 @@ int main(void) {
             const absolute_time_t until =
                 make_timeout_time_ms(pattern_duration_ms(i));
             while (!time_reached(until)) {
+                print_banner();
                 log_refresh_rate();
                 sleep_ms(1);
             }
