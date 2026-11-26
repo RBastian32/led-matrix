@@ -16,7 +16,7 @@ PROBE = """
 from PIL import Image
 
 def test_probe(golden):
-    image = Image.new("RGB", (32, 16))
+    image = Image.new("RGB", {size})
     image.putpixel((3, 2), {color})
     golden(image, "probe")
 """
@@ -30,8 +30,9 @@ def project(tmp_path):
     shutil.copy(TESTS / "conftest.py", root)
     (root / "pytest.ini").write_text("[pytest]\n")
 
-    def run(color, *options):
-        (root / "test_probe.py").write_text(PROBE.format(color=color))
+    def run(color, *options, size=(32, 16)):
+        probe = PROBE.format(color=color, size=size)
+        (root / "test_probe.py").write_text(probe)
         return subprocess.run(
             [
                 sys.executable,
@@ -41,7 +42,7 @@ def project(tmp_path):
                 "-q",
                 "-p",
                 "no:cacheprovider",
-                f"--basetemp={tmp_path / 'out'}",
+                f"--basetemp={tmp_path / 'out dir'}",  # artifact paths with a space
                 *options,
             ],
             cwd=root,
@@ -62,7 +63,7 @@ def read(path):
 
 
 def named_path(output, label):
-    return Path(re.search(rf"{label}: (\S+\.png)", output)[1])
+    return Path(re.search(rf"^{label}: (.+\.png)$", output, re.MULTILINE)[1])
 
 
 def test_missing_golden_fails_and_is_not_written(project):
@@ -102,3 +103,13 @@ def test_mismatch_fails_and_writes_actual_and_diff(project):
     assert marked.getbbox() == (3, 2, 4, 3)
     for path in (actual, diff):
         assert not path.is_relative_to(project.root)
+
+
+@pytest.mark.parametrize(("stored", "actual"), [(32, 33), (33, 32)])
+def test_size_only_mismatch_marks_the_extra_column(project, stored, actual):
+    project((255, 0, 0), "--update-golden", size=(stored, 16))
+    result = project((255, 0, 0), size=(actual, 16))
+    assert result.returncode == 1, result.stdout
+    marked = read(named_path(result.stdout, "diff"))
+    assert marked.size == (33, 16)
+    assert marked.getbbox() == (32, 0, 33, 16)
