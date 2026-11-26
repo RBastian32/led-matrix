@@ -23,7 +23,10 @@
 // Redraws the fallback screen this often, for the breathing 'NO HOST'.
 #define FALLBACK_REDRAW_MS 100
 // A hung core0 stops feeding the watchdog and reboots within this time,
-// well inside the 2 s of SPEC §4.5.
+// well inside the 2 s of SPEC §4.5. One timeout covers startup too: from
+// arming to the first update in the loop there is only hub75_init (a 256-entry
+// gamma table, PIO setup and the core1 launch handshake), milliseconds unless
+// the launch hangs.
 #define WATCHDOG_TIMEOUT_MS 1000
 
 static hostlink_t link;
@@ -68,9 +71,10 @@ __attribute__((format(printf, 1, 2))) static void debug_text(const char *fmt,
              n > TXQ_ITEM_MAX ? TXQ_ITEM_MAX : (size_t)n);
 }
 
-// Prints the version banner once every BANNER_MS: USB stdio drops writes
-// while no host has the port open, so a single banner at boot would be lost.
-// For the same reason, a watchdog reboot is reported with every banner.
+// Queues the version banner once every BANNER_MS: a new USB session empties
+// the queue, so a single banner at boot would not reach a host that opens the
+// port later. For the same reason, a watchdog reboot is reported with every
+// banner.
 static void print_banner(void) {
     static absolute_time_t next_banner;  // nil: the first banner prints at once
     if (every_ms(&next_banner, BANNER_MS)) {
@@ -305,9 +309,10 @@ int main(void) {
     hostlink_init(&link);
     frame_watch_init(&frames);
     time_sync_init(&clock_sync);
-    hub75_init();
-
+    // Armed before hub75_init: its core1 launch waits without a time limit for
+    // core1 to answer, and only the watchdog gets core0 out of that.
     watchdog_enable(WATCHDOG_TIMEOUT_MS, true);
+    hub75_init();
 
     // The self-test runs first, inside this loop so that only the loop feeds
     // the watchdog. USB input waits in the USB FIFO until it is over.
