@@ -1,6 +1,7 @@
 """Command-line entry point: python -m matrixd <command>."""
 
 import argparse
+import math
 import sys
 import time
 import tomllib
@@ -10,7 +11,7 @@ from serial.tools import list_ports as serial_list_ports
 
 from matrixd import protocol
 from matrixd.patterns import PATTERNS
-from matrixd.transport import Transport, is_matrix, open_serial
+from matrixd.transport import Transport, is_matrix, open_serial, usb_product
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.example.toml"
 
@@ -24,8 +25,8 @@ def _positive_int(text: str) -> int:
 
 def _positive_float(text: str) -> float:
     value = float(text)
-    if not value > 0:
-        raise argparse.ArgumentTypeError("must be more than 0")
+    if not (math.isfinite(value) and value > 0):
+        raise argparse.ArgumentTypeError("must be a finite number more than 0")
     return value
 
 
@@ -89,7 +90,13 @@ def load_config(path: str | Path) -> tuple[str, int, int]:
         and protocol.frame_len(width, height) <= 0xFFFF
     ):
         raise ValueError(f"bad config {path}: bad [panel] size")
-    return config.get("serial_port", "auto"), width, height
+    serial_port = config.get("serial_port", "auto")
+    if not isinstance(serial_port, str):
+        # ValueError like every other unusable config.
+        raise ValueError(  # noqa: TRY004
+            f"bad config {path}: serial_port must be a string"
+        )
+    return serial_port, width, height
 
 
 def list_ports_command(serial_port: str, list_ports) -> int:
@@ -101,7 +108,7 @@ def list_ports_command(serial_port: str, list_ports) -> int:
         usb_id = f"{p.vid:04x}:{p.pid:04x}" if p.vid is not None else "----:----"
         matrix = is_matrix(p) if serial_port == "auto" else p.device == serial_port
         mark = "  <- matrix" if matrix else ""
-        print(f"{p.device}  {usb_id}  {p.product or '-'}{mark}")
+        print(f"{p.device}  {usb_id}  {usb_product(p) or '-'}{mark}")
     return 0
 
 
@@ -111,22 +118,22 @@ def send_test_command(
     """Streams the pattern for args.seconds, then prints the summary."""
     pattern = PATTERNS[args.pattern]
     period = 1 / args.fps
-    end = clock() + args.seconds
     next_tick = clock()
+    end = next_tick + args.seconds
     frame = sent = 0
     try:
-        # Half a period of margin: float error must not add a last frame.
-        while clock() < end - period / 2:
+        # The margin absorbs float error, which must not add a last frame.
+        while clock() < end - 1e-6:
             link.poll()
             payload = protocol.pack_frame(pattern(width, height, frame))
             sent += link.send_frame(payload, period)
             frame += 1
             next_tick += period
-            delay = next_tick - clock()
-            if delay > 0:
-                sleep(delay)
+            now = clock()
+            if next_tick > now:
+                sleep(max(0.0, min(next_tick, end) - now))
             else:
-                next_tick = clock()  # Fell behind: do not burst to catch up.
+                next_tick = now  # Fell behind: do not burst to catch up.
         link.read()  # A NAK for the last frames.
     except KeyboardInterrupt:
         pass

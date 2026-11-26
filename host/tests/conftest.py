@@ -28,8 +28,10 @@ class FakeClock:
         self.now += seconds
 
 
-def port_info(device, vid=0x2E8A, pid=0x0009, product="matrix_fw"):
-    return SimpleNamespace(device=device, vid=vid, pid=pid, product=product)
+def port_info(device, vid=0x2E8A, pid=0x0009, product="matrix_fw", serial_number=None):
+    return SimpleNamespace(
+        device=device, vid=vid, pid=pid, product=product, serial_number=serial_number
+    )
 
 
 class FakePort:

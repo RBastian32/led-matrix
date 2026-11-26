@@ -13,6 +13,7 @@ import serial
 from serial.tools import list_ports as serial_list_ports
 
 from matrixd import protocol
+from matrixd.windows_usb import bus_reported_product
 
 USB_VID = 0x2E8A  # Raspberry Pi; the Debug Probe and other Picos share it.
 USB_PRODUCT = "matrix_fw"
@@ -34,9 +35,19 @@ else:
     _SERIAL_ERRORS += (termios.error,)
 
 
+def usb_product(info) -> str | None:
+    """The USB product string of a list_ports entry, if it can be known."""
+    if info.product is not None or info.vid is None or not info.serial_number:
+        return info.product
+    # Windows: ask for the USB device behind the port, not its CDC interface.
+    return bus_reported_product(
+        f"USB\\VID_{info.vid:04X}&PID_{info.pid:04X}\\{info.serial_number}"
+    )
+
+
 def is_matrix(info) -> bool:
     """True for a list_ports entry that is the matrix firmware."""
-    return info.vid == USB_VID and info.product == USB_PRODUCT
+    return info.vid == USB_VID and usb_product(info) == USB_PRODUCT
 
 
 def find_port(

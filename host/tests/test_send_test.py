@@ -81,6 +81,27 @@ def test_without_a_board_it_waits_then_exits_cleanly(board, clock, run, capsys):
     assert 2.9 < clock() - start < 3.2
 
 
+def test_a_run_shorter_than_one_frame_period_lasts_its_duration(
+    board, clock, run, capsys
+):
+    board.plugged = False
+    start = clock()
+    assert run("send-test", "bars", "--fps", "1", "--seconds", "0.2") == 0
+    captured = capsys.readouterr()
+    assert "waiting" in captured.err
+    assert captured.out == "sent 0 frames, 0 NAKs, 0 reconnects\n"
+    assert clock() - start == pytest.approx(0.2)
+
+
+def test_the_run_does_not_sleep_past_its_duration(board, clock, run):
+    start = clock()
+    assert run("send-test", "bars", "--fps", "1", "--seconds", "1.2") == 0
+    assert len(board.payloads(protocol.TYPE_FRAME)) == 2
+    # The handshake takes no fake time, so only the pacing moves the clock;
+    # the last read of the fake port does not wait.
+    assert clock() - start == pytest.approx(1.2)
+
+
 def test_config_sets_the_panel_size_and_port(board, run, tmp_path):
     config = tmp_path / "c.toml"
     config.write_text('serial_port = "COM9"\n[panel]\nwidth = 8\nheight = 4\n')
@@ -91,7 +112,14 @@ def test_config_sets_the_panel_size_and_port(board, run, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "content", [None, "not toml [", 'serial_port = "auto"\n', "[panel]\nwidth = 0\n"]
+    "content",
+    [
+        None,
+        "not toml [",
+        'serial_port = "auto"\n',
+        "[panel]\nwidth = 0\n",
+        "serial_port = 42\n[panel]\nwidth = 32\nheight = 16\n",
+    ],
 )
 def test_a_bad_config_is_an_error(run, tmp_path, capsys, content):
     config = tmp_path / "c.toml"
@@ -106,6 +134,8 @@ def test_a_bad_config_is_an_error(run, tmp_path, capsys, content):
     [
         ["--fps", "0"],
         ["--seconds", "0"],
+        ["--seconds", "inf"],
+        ["--seconds", "nan"],
         ["--brightness", "101"],
         ["--brightness", "-1"],
     ],
