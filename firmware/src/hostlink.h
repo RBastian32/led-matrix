@@ -1,11 +1,13 @@
 // SDK-free logic of the host link on core0 (SPEC §4.4-4.6): the fallback
 // timeout, local time from TIME_SYNC, the chip temperature conversion, FRAME
-// decoding and the INFO payload. The caller passes the time, so host gcc
-// tests can use it.
+// decoding, the INFO payload, the USB session reset, the reply queue and the
+// boot self-test timing. The caller passes the time and the USB state, so
+// host gcc tests can use it.
 #ifndef MATRIX_HOSTLINK_H
 #define MATRIX_HOSTLINK_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "config.h"
@@ -59,5 +61,65 @@ void frame_from_rgb565(rgb_t buf[PANEL_H][PANEL_W],
 // Writes the INFO payload: proto_ver, PANEL_W, PANEL_H, FW version and
 // `refresh_hz`.
 void info_payload(uint8_t out[PROTO_LEN_INFO], uint16_t refresh_hz);
+
+// Queue of whole USB writes (replies and debug lines). An item goes to the
+// USB FIFO only when all of it fits, so a reply is never cut short and debug
+// text never lands inside one, and core0 never waits for the host.
+// The largest item; also at most the TinyUSB CDC TX FIFO (64 bytes at full
+// speed), so any item fits into an empty FIFO.
+#define TXQ_ITEM_MAX 64
+#define TXQ_ITEMS 8
+
+typedef struct {
+    uint8_t data[TXQ_ITEMS][TXQ_ITEM_MAX];
+    uint8_t len[TXQ_ITEMS];
+    uint8_t head;   // Oldest item.
+    uint8_t count;  // Items queued.
+} txq_t;
+
+_Static_assert(PROTO_HEADER_LEN + PROTO_LEN_INFO + PROTO_CRC_LEN <=
+                   TXQ_ITEM_MAX,
+               "The longest reply must fit one queue item");
+
+// Empty.
+void txq_init(txq_t *q);
+
+// Queues `n` bytes (1 to TXQ_ITEM_MAX) as one item. Returns false and queues
+// nothing when the queue is full or `n` is out of range.
+bool txq_push(txq_t *q, const uint8_t *data, size_t n);
+
+// The oldest item, if it fits into `room` bytes: sets `*data` and returns its
+// length. Returns 0 when the queue is empty or the item does not fit yet.
+size_t txq_next(const txq_t *q, size_t room, const uint8_t **data);
+
+// Drops the oldest item, after the caller wrote it; needs a queued item.
+void txq_pop(txq_t *q);
+
+// The receive and send state of one USB CDC session. A session starts when
+// the host opens the port and ends when it closes it.
+typedef struct {
+    proto_parser_t parser;
+    txq_t tx;
+    bool connected;
+} hostlink_t;
+
+// Not connected, parser and queue empty.
+void hostlink_init(hostlink_t *l);
+
+// Records whether the host has the port open. When that changes, resets the
+// parser and empties the queue, so a packet cut off by the end of one session
+// cannot swallow the start of the next, and the next session gets no stale
+// reply.
+void hostlink_set_connected(hostlink_t *l, bool connected);
+
+// The boot self-test (SPEC §4.6): solid red, green, blue, white, then the
+// gradient, SELF_TEST_STEP_MS each.
+#define SELF_TEST_STEPS 5
+#define SELF_TEST_STEP_MS 200u
+#define SELF_TEST_DONE (-1)
+
+// The self-test step (0 to SELF_TEST_STEPS - 1) to show `elapsed_ms` after
+// it started, or SELF_TEST_DONE once it is over.
+int self_test_step_at(uint64_t elapsed_ms);
 
 #endif

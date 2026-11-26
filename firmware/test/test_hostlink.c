@@ -1,6 +1,7 @@
 // Checks the SDK-free host-link logic in ../src/hostlink.c (SPEC §4.4-4.6):
 // the fallback timeout, local time from TIME_SYNC, the chip temperature
-// conversion, FRAME decoding and the INFO payload.
+// conversion, FRAME decoding, the INFO payload, the USB session reset, the
+// reply queue and the boot self-test timing.
 #include <string.h>
 
 #include "../src/config.h"
@@ -191,6 +192,142 @@ static void test_info_payload(void) {
     CHECK(p[7] == 0x34 && p[8] == 0x12);
 }
 
+// Feeds `n` bytes to the link's parser; returns the last event.
+static proto_event_t feed(hostlink_t *l, const uint8_t *b, size_t n) {
+    proto_event_t ev = PROTO_EVENT_NONE;
+    for (size_t i = 0; i < n; i++) {
+        ev = proto_feed(&l->parser, b[i]);
+    }
+    return ev;
+}
+
+static hostlink_t link;  // static: the parser holds a whole FRAME payload
+
+static void test_session_resets_interrupted_frame(void) {
+    hostlink_init(&link);
+    hostlink_set_connected(&link, true);
+    // The session ends half-way through a FRAME.
+    static uint8_t frame[PROTO_MAX_PACKET];
+    static const uint8_t pixels[PROTO_LEN_FRAME];
+    proto_encode(PROTO_TYPE_FRAME, pixels, PROTO_LEN_FRAME, frame);
+    CHECK(feed(&link, frame, PROTO_HEADER_LEN + 100) == PROTO_EVENT_NONE);
+    hostlink_set_connected(&link, false);
+    hostlink_set_connected(&link, true);
+    // The next session's HELLO is a packet, not FRAME payload.
+    uint8_t hello[PROTO_HEADER_LEN + PROTO_CRC_LEN];
+    proto_encode(PROTO_TYPE_HELLO, NULL, 0, hello);
+    CHECK(feed(&link, hello, sizeof hello) == PROTO_EVENT_PACKET);
+    CHECK(link.parser.type == PROTO_TYPE_HELLO);
+}
+
+static void test_session_unchanged_keeps_parser(void) {
+    hostlink_init(&link);
+    hostlink_set_connected(&link, true);
+    uint8_t ping[PROTO_HEADER_LEN + PROTO_CRC_LEN];
+    proto_encode(PROTO_TYPE_PING, NULL, 0, ping);
+    feed(&link, ping, 3);
+    // Still the same session: the rest of the PING completes it.
+    hostlink_set_connected(&link, true);
+    CHECK(feed(&link, ping + 3, sizeof ping - 3) == PROTO_EVENT_PACKET);
+    CHECK(link.parser.type == PROTO_TYPE_PING);
+}
+
+static void test_session_clears_tx_queue(void) {
+    hostlink_init(&link);
+    const uint8_t msg[] = "stale\n";
+    CHECK(txq_push(&link.tx, msg, sizeof msg - 1));
+    hostlink_set_connected(&link, true);
+    const uint8_t *d;
+    CHECK(txq_next(&link.tx, TXQ_ITEM_MAX, &d) == 0);
+}
+
+// Drains `q` with `room` bytes of USB FIFO space, the way the core0 loop does,
+// and appends what it writes to `out`; returns the number of bytes written.
+static size_t drain(txq_t *q, size_t room, uint8_t *out) {
+    size_t total = 0, n;
+    const uint8_t *d;
+    while ((n = txq_next(q, room, &d)) > 0) {
+        memcpy(out + total, d, n);
+        total += n;
+        room -= n;
+        txq_pop(q);
+    }
+    return total;
+}
+
+static void test_txq_partial_space_waits_for_whole_reply(void) {
+    txq_t q;
+    txq_init(&q);
+    const uint8_t info[PROTO_LEN_INFO] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    uint8_t pkt[PROTO_HEADER_LEN + PROTO_LEN_INFO + PROTO_CRC_LEN];
+    const size_t n = proto_encode(PROTO_TYPE_INFO, info, sizeof info, pkt);
+    CHECK(txq_push(&q, pkt, n));
+    const uint8_t text[] = "refresh_hz=233\n";
+    CHECK(txq_push(&q, text, sizeof text - 1));
+    uint8_t out[2 * TXQ_ITEM_MAX];
+    // Less FIFO space than the reply: nothing is written, nothing is lost.
+    CHECK(drain(&q, n - 1, out) == 0);
+    // Room for the reply only: the reply goes out whole, the text waits.
+    CHECK(drain(&q, n, out) == n);
+    CHECK(memcmp(out, pkt, n) == 0);
+    // The text follows the complete reply, never inside it.
+    CHECK(drain(&q, TXQ_ITEM_MAX, out) == sizeof text - 1);
+    CHECK(memcmp(out, text, sizeof text - 1) == 0);
+    const uint8_t *d;
+    CHECK(txq_next(&q, TXQ_ITEM_MAX, &d) == 0);
+}
+
+static void test_txq_drains_in_order(void) {
+    txq_t q;
+    txq_init(&q);
+    CHECK(txq_push(&q, (const uint8_t *)"ab", 2));
+    CHECK(txq_push(&q, (const uint8_t *)"cde", 3));
+    uint8_t out[8];
+    CHECK(drain(&q, TXQ_ITEM_MAX, out) == 5);
+    CHECK(memcmp(out, "abcde", 5) == 0);
+}
+
+static void test_txq_full_drops_whole_item(void) {
+    txq_t q;
+    txq_init(&q);
+    for (int i = 0; i < TXQ_ITEMS; i++) {
+        const uint8_t b = (uint8_t)('a' + i);
+        CHECK(txq_push(&q, &b, 1));
+    }
+    // A full queue rejects a new item whole; the queued ones stay intact.
+    CHECK(!txq_push(&q, (const uint8_t *)"z", 1));
+    uint8_t out[TXQ_ITEMS];
+    CHECK(drain(&q, TXQ_ITEM_MAX, out) == TXQ_ITEMS);
+    for (int i = 0; i < TXQ_ITEMS; i++) {
+        CHECK(out[i] == 'a' + i);
+    }
+    // Room again after draining, also across the end of the ring.
+    CHECK(txq_push(&q, (const uint8_t *)"z", 1));
+    CHECK(drain(&q, TXQ_ITEM_MAX, out) == 1 && out[0] == 'z');
+}
+
+static void test_txq_rejects_bad_sizes(void) {
+    txq_t q;
+    txq_init(&q);
+    const uint8_t big[TXQ_ITEM_MAX + 1] = {0};
+    CHECK(!txq_push(&q, big, sizeof big));
+    CHECK(!txq_push(&q, big, 0));
+    CHECK(txq_push(&q, big, TXQ_ITEM_MAX));
+    const uint8_t *d;
+    CHECK(txq_next(&q, TXQ_ITEM_MAX, &d) == TXQ_ITEM_MAX);
+}
+
+static void test_self_test_steps(void) {
+    CHECK(self_test_step_at(0) == 0);
+    CHECK(self_test_step_at(199) == 0);
+    CHECK(self_test_step_at(200) == 1);
+    CHECK(self_test_step_at(799) == 3);
+    CHECK(self_test_step_at(800) == 4);
+    CHECK(self_test_step_at(999) == 4);
+    CHECK(self_test_step_at(1000) == SELF_TEST_DONE);
+    CHECK(self_test_step_at(100000) == SELF_TEST_DONE);
+}
+
 int main(void) {
     RUN_TEST(test_fallback_after_boot);
     RUN_TEST(test_fallback_timeout_edges);
@@ -205,5 +342,13 @@ int main(void) {
     RUN_TEST(test_adc_volts);
     RUN_TEST(test_frame_decode);
     RUN_TEST(test_info_payload);
+    RUN_TEST(test_session_resets_interrupted_frame);
+    RUN_TEST(test_session_unchanged_keeps_parser);
+    RUN_TEST(test_session_clears_tx_queue);
+    RUN_TEST(test_txq_partial_space_waits_for_whole_reply);
+    RUN_TEST(test_txq_drains_in_order);
+    RUN_TEST(test_txq_full_drops_whole_item);
+    RUN_TEST(test_txq_rejects_bad_sizes);
+    RUN_TEST(test_self_test_steps);
     return test_failures ? 1 : 0;
 }

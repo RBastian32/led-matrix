@@ -1,5 +1,7 @@
 #include "hostlink.h"
 
+#include <string.h>
+
 #define SECONDS_PER_DAY 86400
 
 void frame_watch_init(frame_watch_t *w) {
@@ -65,4 +67,52 @@ void info_payload(uint8_t out[PROTO_LEN_INFO], uint16_t refresh_hz) {
     out[6] = FW_VERSION_MINOR;
     out[7] = (uint8_t)refresh_hz;
     out[8] = (uint8_t)(refresh_hz >> 8);
+}
+
+void txq_init(txq_t *q) {
+    q->head = 0;
+    q->count = 0;
+}
+
+bool txq_push(txq_t *q, const uint8_t *data, size_t n) {
+    if (n == 0 || n > TXQ_ITEM_MAX || q->count == TXQ_ITEMS) {
+        return false;
+    }
+    const uint8_t slot = (uint8_t)((q->head + q->count) % TXQ_ITEMS);
+    memcpy(q->data[slot], data, n);
+    q->len[slot] = (uint8_t)n;
+    q->count++;
+    return true;
+}
+
+size_t txq_next(const txq_t *q, size_t room, const uint8_t **data) {
+    if (q->count == 0 || q->len[q->head] > room) {
+        return 0;
+    }
+    *data = q->data[q->head];
+    return q->len[q->head];
+}
+
+void txq_pop(txq_t *q) {
+    q->head = (uint8_t)((q->head + 1) % TXQ_ITEMS);
+    q->count--;
+}
+
+void hostlink_init(hostlink_t *l) {
+    proto_init(&l->parser);
+    txq_init(&l->tx);
+    l->connected = false;
+}
+
+void hostlink_set_connected(hostlink_t *l, bool connected) {
+    if (connected != l->connected) {
+        proto_init(&l->parser);
+        txq_init(&l->tx);
+        l->connected = connected;
+    }
+}
+
+int self_test_step_at(uint64_t elapsed_ms) {
+    const uint64_t step = elapsed_ms / SELF_TEST_STEP_MS;
+    return step < SELF_TEST_STEPS ? (int)step : SELF_TEST_DONE;
 }

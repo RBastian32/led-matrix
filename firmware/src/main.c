@@ -2,6 +2,7 @@
 // PING, shows FRAMEs, applies BRIGHTNESS and TIME_SYNC, shows the fallback
 // screen when no FRAME has arrived for FALLBACK_TIMEOUT_MS, and feeds the
 // watchdog. Core1 refreshes the panel (hub75.c).
+#include <stdarg.h>
 #include <stdio.h>
 
 #include "config.h"
@@ -15,10 +16,10 @@
 #include "pico/stdio_usb.h"
 #include "pico/stdlib.h"
 #include "protocol.h"
+#include "tusb.h"
 
 #define BANNER_MS 5000
 #define REFRESH_LOG_MS 5000
-#define SELF_TEST_STEP_MS 200
 // Redraws the fallback screen this often, for the breathing 'NO HOST'.
 #define FALLBACK_REDRAW_MS 100
 // A hung core0 stops feeding the watchdog and reboots within this time,
@@ -26,10 +27,8 @@
 #define WATCHDOG_TIMEOUT_MS 1000
 // Bytes read from USB per main-loop pass: one full-speed USB packet.
 #define RX_CHUNK 64
-// The longest reply is INFO.
-#define REPLY_MAX (PROTO_HEADER_LEN + PROTO_LEN_INFO + PROTO_CRC_LEN)
 
-static proto_parser_t parser;
+static hostlink_t link;
 static frame_watch_t frames;
 static time_sync_t clock_sync;
 // The latest measured refresh rate, reported in INFO; 0 until measured.
@@ -49,15 +48,30 @@ static bool every_ms(absolute_time_t *next, uint32_t ms) {
     return true;
 }
 
+// Queues one line of debug text, cut to TXQ_ITEM_MAX bytes. Core0 sends it
+// through the same queue as the replies, so it never splits one.
+__attribute__((format(printf, 1, 2))) static void debug_text(const char *fmt,
+                                                             ...) {
+    char line[TXQ_ITEM_MAX + 1];
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (n > 0) {
+        txq_push(&link.tx, (const uint8_t *)line,
+                 n > TXQ_ITEM_MAX ? TXQ_ITEM_MAX : (size_t)n);
+    }
+}
+
 // Prints the version banner once every BANNER_MS: USB stdio drops writes
 // while no host has the port open, so a single banner at boot would be lost.
 // For the same reason, a watchdog reboot is reported with every banner.
 static void print_banner(void) {
     static absolute_time_t next_banner;  // nil: the first banner prints at once
     if (every_ms(&next_banner, BANNER_MS)) {
-        printf("matrix_fw %d.%d\n", FW_VERSION_MAJOR, FW_VERSION_MINOR);
+        debug_text("matrix_fw %d.%d\n", FW_VERSION_MAJOR, FW_VERSION_MINOR);
         if (watchdog_rebooted) {
-            printf("watchdog reboot\n");
+            debug_text("watchdog reboot\n");
         }
     }
 }
@@ -82,17 +96,34 @@ static void log_refresh_rate(void) {
     const uint64_t hz = (uint64_t)(count - last_count) * 1000000u /
                         (uint64_t)elapsed_us;
     refresh_hz = hz > UINT16_MAX ? UINT16_MAX : (uint16_t)hz;
-    printf("refresh_hz=%lu\n", (unsigned long)hz);
+    debug_text("refresh_hz=%lu\n", (unsigned long)hz);
     last_time = now;
     last_count = count;
 }
 
-// Writes one reply packet as raw bytes, without CRLF translation. Core0 is
-// the only writer, so debug text never lands inside a reply.
+// Queues one reply packet. flush_tx writes it as raw bytes.
 static void send_packet(uint8_t type, const uint8_t *payload, uint16_t len) {
-    uint8_t pkt[REPLY_MAX];
+    uint8_t pkt[TXQ_ITEM_MAX];
     const size_t n = proto_encode(type, payload, len, pkt);
-    stdio_put_string((const char *)pkt, (int)n, false, false);
+    txq_push(&link.tx, pkt, n);
+}
+
+// Writes every queued item that fits whole into the USB FIFO, as raw bytes
+// without CRLF translation; the rest waits for the next pass, so core0 never
+// blocks on a slow host. Core0 is the only writer, and the IRQ that sends the
+// FIFO only frees space, so each write fits.
+static void flush_tx(void) {
+    if (!stdio_usb_connected()) {
+        return;
+    }
+    size_t room = tud_cdc_write_available();
+    const uint8_t *data;
+    size_t n;
+    while ((n = txq_next(&link.tx, room, &data)) > 0) {
+        stdio_usb.out_chars((const char *)data, (int)n);
+        txq_pop(&link.tx);
+        room -= n;
+    }
 }
 
 static void handle_packet(const proto_parser_t *p) {
@@ -128,12 +159,13 @@ static void poll_usb(void) {
     char chunk[RX_CHUNK];
     const int n = stdio_usb.in_chars(chunk, sizeof chunk);
     for (int i = 0; i < n; i++) {
-        switch (proto_feed(&parser, (uint8_t)chunk[i])) {
+        switch (proto_feed(&link.parser, (uint8_t)chunk[i])) {
             case PROTO_EVENT_PACKET:
-                handle_packet(&parser);
+                handle_packet(&link.parser);
                 break;
             case PROTO_EVENT_ERROR:
-                send_packet(PROTO_TYPE_NAK, &parser.nak_reason, PROTO_LEN_NAK);
+                send_packet(PROTO_TYPE_NAK, &link.parser.nak_reason,
+                            PROTO_LEN_NAK);
                 break;
             default:
                 break;
@@ -155,24 +187,19 @@ static void draw_fallback(uint64_t now) {
     hub75_swap();
 }
 
-// Shows the drawn back buffer for one self-test step, feeding the watchdog.
-static void self_test_step(void) {
-    hub75_swap();
-    sleep_ms(SELF_TEST_STEP_MS);
-    watchdog_update();
-}
-
-// Boot self-test (SPEC §4.6): solid red, green, blue, white, then the
-// gradient, SELF_TEST_STEP_MS each.
-static void self_test(void) {
-    const rgb_t solids[] = {RGB(255, 0, 0), RGB(0, 255, 0), RGB(0, 0, 255),
-                            RGB(255, 255, 255)};
-    for (size_t i = 0; i < sizeof solids / sizeof solids[0]; i++) {
-        pattern_solid(hub75_back_buffer(), solids[i]);
-        self_test_step();
+// Shows boot self-test step `step` (SPEC §4.6): solid red, green, blue,
+// white, then the gradient.
+static void draw_self_test(int step) {
+    static const rgb_t solids[] = {RGB(255, 0, 0), RGB(0, 255, 0),
+                                   RGB(0, 0, 255), RGB(255, 255, 255)};
+    _Static_assert(sizeof solids / sizeof solids[0] + 1 == SELF_TEST_STEPS,
+                   "Self-test steps: the solids, then the gradient");
+    if (step < (int)(sizeof solids / sizeof solids[0])) {
+        pattern_solid(hub75_back_buffer(), solids[step]);
+    } else {
+        pattern_gradient(hub75_back_buffer());
     }
-    pattern_gradient(hub75_back_buffer());
-    self_test_step();
+    hub75_swap();
 }
 
 int main(void) {
@@ -187,27 +214,43 @@ int main(void) {
     adc_set_temp_sensor_enabled(true);
     adc_select_input(ADC_TEMPERATURE_CHANNEL_NUM);
 
-    proto_init(&parser);
+    hostlink_init(&link);
     frame_watch_init(&frames);
     time_sync_init(&clock_sync);
     hub75_init();
 
     watchdog_enable(WATCHDOG_TIMEOUT_MS, true);
-    self_test();
 
-    // The fallback screen shows from boot until the first FRAME.
+    // The self-test runs first, inside this loop so that only the loop feeds
+    // the watchdog. Then the fallback screen shows until the first FRAME.
+    const uint64_t boot_ms = now_ms();
+    int self_test_shown = SELF_TEST_DONE;
     absolute_time_t next_redraw = get_absolute_time();
     while (true) {
         watchdog_update();
-        poll_usb();
-        const uint64_t now = now_ms();
-        if (frame_watch_fallback(&frames, now) && time_reached(next_redraw)) {
-            draw_fallback(now);
-            // Not every_ms: after a run of FRAMEs, a drift-free deadline
-            // would be far in the past and redraw back to back to catch up.
-            next_redraw = make_timeout_time_ms(FALLBACK_REDRAW_MS);
+        hostlink_set_connected(&link, stdio_usb_connected());
+        const int step = self_test_step_at(now_ms() - boot_ms);
+        if (step != SELF_TEST_DONE) {
+            // USB input waits in the USB FIFO until the self-test is over.
+            if (step != self_test_shown) {
+                draw_self_test(step);
+                self_test_shown = step;
+            }
+        } else {
+            poll_usb();
+            // Read after poll_usb, so it is never older than a FRAME's time.
+            const uint64_t now = now_ms();
+            if (frame_watch_fallback(&frames, now) &&
+                time_reached(next_redraw)) {
+                draw_fallback(now);
+                // Not every_ms: after a run of FRAMEs, a drift-free deadline
+                // would be far in the past and redraw back to back to catch
+                // up.
+                next_redraw = make_timeout_time_ms(FALLBACK_REDRAW_MS);
+            }
         }
         print_banner();
         log_refresh_rate();
+        flush_tx();
     }
 }
