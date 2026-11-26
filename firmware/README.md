@@ -54,6 +54,16 @@ builds picotool, unless an installed picotool 2.x is found.
 The firmware prints a boot banner (`matrix_fw <major>.<minor>`) on its USB
 serial port.
 
+## M1: test patterns
+
+Core1 refreshes the panel from PIO (`src/hub75.c`, `src/hub75.pio`, based on
+the pico-examples `pio/hub75` example). Core0 loops the test patterns: solid
+red, green, blue and white for 1 s each, a black-to-white gradient for 2 s,
+then 5 s of the orientation pattern: a dim border, red at top-left, green at
+top-right, blue at bottom-left and a white diagonal from the top-left that
+steps one row per pixel. Every 5 s it prints `refresh_hz=<n>` on the USB
+serial port.
+
 ## Host tests
 
 SDK-free code is unit-tested with host gcc:

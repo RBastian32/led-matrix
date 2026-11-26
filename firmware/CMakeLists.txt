@@ -18,13 +18,20 @@ set(CMAKE_C_STANDARD 11)
 
 pico_sdk_init()
 
-set(MATRIX_FW_SOURCES src/main.c)
+set(MATRIX_FW_SOURCES
+    src/main.c
+    src/hub75.c
+    src/brightness.c
+    src/frame.c
+    src/gamma.c
+    src/patterns.c)
 add_executable(matrix_fw ${MATRIX_FW_SOURCES})
+pico_generate_pio_header(matrix_fw ${CMAKE_CURRENT_LIST_DIR}/src/hub75.pio)
 # SDK sources compile into this target too, so set the strict warnings on our
 # source files only.
 set_source_files_properties(${MATRIX_FW_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
-target_link_libraries(matrix_fw pico_stdlib)
+target_link_libraries(matrix_fw pico_stdlib pico_multicore hardware_pio)
 
 pico_enable_stdio_usb(matrix_fw 1)
 pico_enable_stdio_uart(matrix_fw 0)

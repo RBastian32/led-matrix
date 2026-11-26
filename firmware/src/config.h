@@ -38,6 +38,13 @@
 // Brightness cap in percent; host brightness 0-100 is scaled by this.
 #define MAX_BRIGHTNESS 40
 
+// Gamma exponent for the 256-entry correction LUT (SPEC §4.2).
+#define GAMMA 2.2
+
+// BCM slot length of bit plane 0, in PIO cycles; plane n lasts this << n.
+// Each slot is lit for its brightness share and dark for the rest.
+#define HUB75_BCM_BASE_CYCLES 100u
+
 // PIO clock divider for the HUB75 programs. 2.0 is a conservative start;
 // raise it if the panel shows sparkles or shifted columns (SPEC §3.4).
 #define HUB75_CLK_DIV 2.0f
