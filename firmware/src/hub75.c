@@ -5,9 +5,9 @@
  */
 
 // Source: the refresh loop follows main() in Raspberry Pi pico-examples
-// pio/hub75/hub75.c, tag sdk-2.2.0, moved to core1 and changed for
-// double buffering, the dark period and brightness. The BSD-3-Clause terms
-// are in LICENSE-pico-examples.TXT in this directory.
+// pio/hub75/hub75.c, tag sdk-2.2.0, moved to core1 and changed for two
+// framebuffers rebuilt on core1, the dark period and brightness. The
+// BSD-3-Clause terms are in LICENSE-pico-examples.TXT in this directory.
 
 #include "hub75.h"
 
@@ -40,10 +40,9 @@ static volatile uint32_t refresh_passes;
 
 // Shifts one bit plane of rows `row` and `row + SCAN_ROWS`, then lights it
 // for its BCM slot: `on` cycles lit, the rest dark.
-static void refresh_bitplane(const uint32_t (*fb)[PANEL_W], int row,
-                             unsigned bit, uint32_t on) {
-    const uint32_t *top = on ? fb[row] : dark_row;
-    const uint32_t *bottom = on ? fb[row + SCAN_ROWS] : dark_row;
+static void refresh_bitplane(int row, unsigned bit, uint32_t on) {
+    const uint32_t *top = on ? front[row] : dark_row;
+    const uint32_t *bottom = on ? front[row + SCAN_ROWS] : dark_row;
     hub75_data_rgb888_set_shift(pio, sm_data, data_prog_offs, bit);
     for (int x = 0; x < PANEL_W; ++x) {
         pio_sm_put_blocking(pio, sm_data, top[x]);
@@ -71,18 +70,17 @@ static void core1_refresh(void) {
         const int lvl = level;
         for (int row = 0; row < SCAN_ROWS; ++row) {
             for (unsigned bit = 0; bit < BCM_BITS; ++bit) {
-                refresh_bitplane((const uint32_t(*)[PANEL_W])front, row, bit,
-                                 bcm_on_cycles(bit, lvl));
+                refresh_bitplane(row, bit, bcm_on_cycles(bit, lvl));
             }
         }
         refresh_passes = refresh_passes + 1;
         // Apply a swap only between full passes, so frames never tear. The
         // panel stays dark while the build runs (once per swap).
         if (multicore_fifo_rvalid()) {
-            const uint32_t req = multicore_fifo_pop_blocking();
+            multicore_fifo_pop_blocking();
             frame_build(front, (const rgb_t(*)[PANEL_W])back,
                         QUIRKS_FROM_CONFIG, gamma_lut);
-            multicore_fifo_push_blocking(req);
+            multicore_fifo_push_blocking(0);
         }
     }
 }

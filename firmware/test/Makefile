@@ -21,10 +21,8 @@ $(BINS): $(BUILD)/%: $(BUILD)/%.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
 # One object per translation unit, so each gets its own header dependency file.
+vpath %.c $(SRC)
 $(BUILD)/%.o: %.c | $(BUILD)
-	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
-
-$(BUILD)/%.o: $(SRC)/%.c | $(BUILD)
 	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
 -include $(wildcard $(BUILD)/*.d)

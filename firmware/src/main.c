@@ -9,16 +9,23 @@
 #define BANNER_MS 1000
 #define REFRESH_LOG_MS 5000
 
+// True once `*next` is reached, then moves `*next` on by `ms` (no drift).
+static bool every_ms(absolute_time_t *next, uint32_t ms) {
+    if (!time_reached(*next)) {
+        return false;
+    }
+    *next = delayed_by_ms(*next, ms);
+    return true;
+}
+
 // Prints the version banner once every BANNER_MS, as before M1: USB stdio
 // drops writes while no host has the port open, so a single banner at boot
 // would be lost.
 static void print_banner(void) {
-    static absolute_time_t next_banner;
-    if (!time_reached(next_banner)) {
-        return;
+    static absolute_time_t next_banner;  // nil: the first banner prints at once
+    if (every_ms(&next_banner, BANNER_MS)) {
+        printf("matrix_fw %d.%d\n", FW_VERSION_MAJOR, FW_VERSION_MINOR);
     }
-    printf("matrix_fw %d.%d\n", FW_VERSION_MAJOR, FW_VERSION_MINOR);
-    next_banner = make_timeout_time_ms(BANNER_MS);
 }
 
 // Prints refresh_hz=<n> once every REFRESH_LOG_MS.
@@ -29,14 +36,13 @@ static void log_refresh_rate(void) {
         next_log = make_timeout_time_ms(REFRESH_LOG_MS);
         last_count = hub75_refresh_count();
     }
-    if (!time_reached(next_log)) {
+    if (!every_ms(&next_log, REFRESH_LOG_MS)) {
         return;
     }
     const uint32_t count = hub75_refresh_count();
     printf("refresh_hz=%lu\n",
            (unsigned long)((count - last_count) * 1000u / REFRESH_LOG_MS));
     last_count = count;
-    next_log = delayed_by_ms(next_log, REFRESH_LOG_MS);
 }
 
 int main(void) {
