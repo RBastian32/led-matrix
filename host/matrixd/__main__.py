@@ -10,6 +10,7 @@ from pathlib import Path
 from serial.tools import list_ports as serial_list_ports
 
 from matrixd import protocol
+from matrixd.animations import ANIMATIONS, Demo
 from matrixd.patterns import PATTERNS
 from matrixd.transport import Transport, is_matrix, open_serial, usb_product
 
@@ -51,8 +52,9 @@ def build_parser() -> argparse.ArgumentParser:
     send_test = sub.add_parser("send-test", help="send a test pattern")
     send_test.add_argument(
         "pattern",
-        choices=[*PATTERNS, "text"],
-        help="animated pattern ('text' is not implemented yet)",
+        choices=[*PATTERNS, *ANIMATIONS, "demo", "text"],
+        help="pattern or animation; demo cycles the animations "
+        "('text' is not implemented yet)",
     )
     send_test.add_argument("text", nargs="?", help="message for the text pattern")
     send_test.add_argument(
@@ -63,6 +65,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     send_test.add_argument(
         "--brightness", type=_percent, help="set the brightness, 0-100 percent"
+    )
+    send_test.add_argument(
+        "--seed", type=int, help="animation random seed (default random)"
     )
 
     ports = sub.add_parser("list-ports", help="list serial ports")
@@ -112,13 +117,24 @@ def list_ports_command(serial_port: str, list_ports) -> int:
     return 0
 
 
+def frame_source(name: str, width: int, height: int, seed: int | None):
+    """A (frame number, seconds in) -> pixels function for the named pattern."""
+    if name in PATTERNS:
+        return lambda frame, elapsed: PATTERNS[name](width, height, frame)
+    if name == "demo":
+        demo = Demo(width, height, seed)
+        return lambda frame, elapsed: demo.step(elapsed)
+    animation = ANIMATIONS[name](width, height, seed)
+    return lambda frame, elapsed: animation.step()
+
+
 def send_test_command(
     args: argparse.Namespace, link: Transport, width: int, height: int, clock, sleep
 ) -> int:
     """Streams the pattern for args.seconds, then prints the summary."""
-    pattern = PATTERNS[args.pattern]
+    render = frame_source(args.pattern, width, height, args.seed)
     period = 1 / args.fps
-    next_tick = clock()
+    start = next_tick = clock()
     end = next_tick + args.seconds
     frame = sent = 0
     try:
@@ -127,7 +143,7 @@ def send_test_command(
         # The first pass always runs, so even a tiny duration polls once.
         while frame == 0 or next_tick < end - 1e-6:
             link.poll(end)
-            payload = protocol.pack_frame(pattern(width, height, frame))
+            payload = protocol.pack_frame(render(frame, next_tick - start))
             if clock() < end:  # Checked after rendering, just before the write.
                 sent += link.send_frame(payload, period)
             frame += 1
