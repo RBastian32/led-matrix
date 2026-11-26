@@ -102,6 +102,14 @@ def test_the_run_does_not_sleep_past_its_duration(board, clock, run):
     assert clock() - start == pytest.approx(1.2)
 
 
+def test_a_clock_read_just_short_of_the_end_adds_no_frame(board, clock, run):
+    def early(seconds):
+        clock.sleep(seconds * 0.999)
+
+    assert run("send-test", "bars", "--seconds", "0.6", sleep=early) == 0
+    assert len(board.payloads(protocol.TYPE_FRAME)) == 6
+
+
 def test_config_sets_the_panel_size_and_port(board, run, tmp_path):
     config = tmp_path / "c.toml"
     config.write_text('serial_port = "COM9"\n[panel]\nwidth = 8\nheight = 4\n')

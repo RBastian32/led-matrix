@@ -122,8 +122,9 @@ def send_test_command(
     end = next_tick + args.seconds
     frame = sent = 0
     try:
-        # The margin absorbs float error, which must not add a last frame.
-        while clock() < end - 1e-6:
+        # The schedule, not the clock, ends the run: a coarse clock or float
+        # error must not add a last frame.
+        while next_tick < end - 1e-6:
             link.poll()
             payload = protocol.pack_frame(pattern(width, height, frame))
             sent += link.send_frame(payload, period)

@@ -31,7 +31,7 @@ def bus_reported_product(instance_id: str, cfgmgr=None) -> str | None:
     if cfgmgr is None:
         if sys.platform != "win32":
             return None
-        cfgmgr = ctypes.WinDLL("cfgmgr32")
+        cfgmgr = ctypes.windll.cfgmgr32  # Loads the DLL once.
     devinst = ctypes.c_uint32()
     if cfgmgr.CM_Locate_DevNodeW(ctypes.byref(devinst), instance_id, 0) != _CR_SUCCESS:
         return None
