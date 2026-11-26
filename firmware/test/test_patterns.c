@@ -154,8 +154,10 @@ static void test_sequence(void) {
         CHECK(fb[0][PANEL_W - 1] == expected[i].at_0_last);
     }
     // Solids fill the panel.
-    pattern_draw(0, 0, fb);
-    CHECK(fb[PANEL_H - 1][PANEL_W - 1] == RED);
+    for (int i = 0; i < 4; i++) {
+        pattern_draw(i, 0, fb);
+        CHECK(fb[PANEL_H - 1][PANEL_W - 1] == expected[i].at_0_0);
+    }
     // Step 1 of the checkerboard is the inverse.
     pattern_draw(6, 1, fb);
     CHECK(fb[0][0] == BLACK);

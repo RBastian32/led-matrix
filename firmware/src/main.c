@@ -8,13 +8,22 @@
 
 #define BANNER_MS 1000
 #define REFRESH_LOG_MS 5000
+// USB stdio can block a write for up to PICO_STDIO_USB_STDOUT_TIMEOUT_US
+// (500 ms) while the host does not drain it, so logging runs only during steps
+// at least this long, never during the moving dot's 10 ms steps.
+#define LOG_MIN_STEP_MS 1000
 
-// True once `*next` is reached, then moves `*next` on by `ms` (no drift).
+// True once `*next` is reached, then moves `*next` on by `ms` (no drift). After
+// a long pause, such as the moving dot without logging, it restarts from now
+// instead of firing once per missed period.
 static bool every_ms(absolute_time_t *next, uint32_t ms) {
     if (!time_reached(*next)) {
         return false;
     }
     *next = delayed_by_ms(*next, ms);
+    if (time_reached(*next)) {
+        *next = make_timeout_time_ms(ms);
+    }
     return true;
 }
 
@@ -65,9 +74,12 @@ int main(void) {
                 pattern_draw(i, step, hub75_back_buffer());
                 hub75_swap();
                 until = delayed_by_ms(until, pattern_step_ms(i));
+                const bool may_log = pattern_step_ms(i) >= LOG_MIN_STEP_MS;
                 while (!time_reached(until)) {
-                    print_banner();
-                    log_refresh_rate();
+                    if (may_log) {
+                        print_banner();
+                        log_refresh_rate();
+                    }
                     sleep_ms(1);
                 }
             }
