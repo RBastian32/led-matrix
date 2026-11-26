@@ -44,22 +44,6 @@ static void reset(void) {
     memset(&res, 0, sizeof res);
 }
 
-// Builds a packet with any type and declared length by hand, so tests can
-// make packets the encoder would never make (wrong len, bad crc).
-static size_t raw_packet(uint8_t *out, uint8_t type, uint16_t len,
-                         const uint8_t *data, uint16_t data_len) {
-    out[0] = PROTO_MAGIC0;
-    out[1] = PROTO_MAGIC1;
-    out[2] = type;
-    out[3] = (uint8_t)(len & 0xff);
-    out[4] = (uint8_t)(len >> 8);
-    memcpy(out + PROTO_HEADER_LEN, data, data_len);
-    uint16_t crc = crc16(out + 2, 3u + data_len);
-    out[PROTO_HEADER_LEN + data_len] = (uint8_t)(crc & 0xff);
-    out[PROTO_HEADER_LEN + data_len + 1] = (uint8_t)(crc >> 8);
-    return PROTO_HEADER_LEN + data_len + PROTO_CRC_LEN;
-}
-
 // Decodes one encoded packet at the start of `pkt` without the parser (which
 // only accepts host -> device types). Returns 1 if magic, length and CRC hold.
 static int decode(const uint8_t *pkt, size_t n, uint8_t *type,
@@ -241,7 +225,7 @@ static void test_unknown_type(void) {
                              PROTO_TYPE_NAK, 0xff};
     for (size_t t = 0; t < sizeof types; t++) {
         reset();
-        size_t n = raw_packet(buf, types[t], 0, NULL, 0);
+        size_t n = proto_encode(types[t], NULL, 0, buf);
         n += proto_encode(PROTO_TYPE_PING, NULL, 0, buf + n);
         feed(buf, n);
         CHECK(res.errors == 1 && res.reasons[0] == PROTO_NAK_UNKNOWN_TYPE);
@@ -265,8 +249,7 @@ static void test_wrong_len_for_type(void) {
     memset(payload, 0x33, sizeof payload);
     for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++) {
         reset();
-        size_t n = raw_packet(buf, cases[c].type, cases[c].len, payload,
-                              cases[c].len);
+        size_t n = proto_encode(cases[c].type, payload, cases[c].len, buf);
         n += proto_encode(PROTO_TYPE_PING, NULL, 0, buf + n);
         feed(buf, n);
         CHECK(res.errors == 1 && res.reasons[0] == PROTO_NAK_BAD_LEN);

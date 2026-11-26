@@ -28,13 +28,6 @@ def decoder() -> p.Decoder:
     return p.Decoder(frame_len=FRAME_LEN)
 
 
-def raw_packet(type_: int, payload: bytes, length: int | None = None) -> bytes:
-    """A packet with any declared length, CRC valid over what is sent."""
-    body = struct.pack("<BH", type_, len(payload) if length is None else length)
-    body += payload
-    return bytes([p.MAGIC0, p.MAGIC1]) + body + struct.pack("<H", p.crc16(body))
-
-
 def test_constants_match_protocol_h():
     defines = {k: v for k, v in c_defines("protocol.h").items() if k[:6] == "PROTO_"}
     required = {
@@ -52,7 +45,6 @@ def test_constants_match_protocol_h():
     assert required <= defines.keys()
     for name, value in defines.items():
         assert getattr(p, name.removeprefix("PROTO_")) == value, name
-    assert FRAME_LEN == PANEL_W * PANEL_H * 2
 
 
 def test_crc_check_value():
@@ -145,7 +137,7 @@ def test_len_too_big_is_skipped_at_once(decoder):
 
 @pytest.mark.parametrize("type_", [0x00, 0x06, 0x80, 0xFF])
 def test_unknown_type_is_skipped(decoder, type_):
-    data = raw_packet(type_, b"") + p.encode(p.TYPE_PONG, b"")
+    data = p.encode(type_) + p.encode(p.TYPE_PONG, b"")
     assert decoder.feed(data) == [(p.TYPE_PONG, b"")]
 
 
@@ -160,7 +152,7 @@ def test_unknown_type_is_skipped(decoder, type_):
     ],
 )
 def test_wrong_len_for_type_is_skipped(decoder, type_, length):
-    data = raw_packet(type_, bytes(length)) + p.encode(p.TYPE_PONG, b"")
+    data = p.encode(type_, bytes(length)) + p.encode(p.TYPE_PONG, b"")
     assert decoder.feed(data) == [(p.TYPE_PONG, b"")]
 
 

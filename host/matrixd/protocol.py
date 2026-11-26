@@ -5,6 +5,7 @@ with the CRC over type, len and payload. A test checks that every constant
 here matches protocol.h (SPEC §9). Panel sizes come from the caller's config.
 """
 
+import binascii
 import struct
 from collections.abc import Sequence
 
@@ -51,13 +52,7 @@ def frame_len(width: int, height: int) -> int:
 
 def crc16(data: bytes) -> int:
     """CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection."""
-    crc = 0xFFFF
-    for byte in data:
-        crc ^= byte << 8
-        for _ in range(8):
-            crc = ((crc << 1) ^ 0x1021) if crc & 0x8000 else crc << 1
-            crc &= 0xFFFF
-    return crc
+    return binascii.crc_hqx(data, 0xFFFF)
 
 
 def encode(type_: int, payload: bytes = b"") -> bytes:
