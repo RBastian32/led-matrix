@@ -73,7 +73,11 @@ def test_constants_match_protocol_h():
     lens = [k for k in c_macros("protocol.h") if k.startswith("PROTO_LEN_")]
     assert sorted(lens) == sorted(f"PROTO_LEN_{t}" for t in types)
     for name in lens:
-        expected = FRAME_LEN if name == "PROTO_LEN_FRAME" else getattr(p, name[6:])
+        expected = (
+            FRAME_LEN
+            if name == "PROTO_LEN_FRAME"
+            else getattr(p, name.removeprefix("PROTO_"))
+        )
         assert c_expr(name, macros) == expected, name
 
 
@@ -119,7 +123,7 @@ def test_host_types_are_skipped(decoder, packet):
     assert decoder.feed(data) == [(p.TYPE_PONG, b"")]
 
 
-def test_max_length_frame(decoder):
+def test_max_length_frame():
     payload = bytes(range(256)) * (FRAME_LEN // 256) + bytes(FRAME_LEN % 256)
     data = p.encode(p.TYPE_FRAME, payload)
     assert len(data) == p.HEADER_LEN + FRAME_LEN + p.CRC_LEN
