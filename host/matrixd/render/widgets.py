@@ -53,9 +53,11 @@ def sparkline(
     finite = [v for v in shown if v is not None]
     if not finite:
         return
-    # Halved so that the span of huge values does not overflow.
-    low = min(finite) / 2
-    span = max(finite) / 2 - low
+    low, high = min(finite), max(finite)
+    # Halve only a span that overflows; halving a tiny one would flatten it.
+    scale = 1 if math.isfinite(high - low) else 0.5
+    low *= scale
+    span = high * scale - low
     draw = ImageDraw.Draw(canvas)
     previous = None
     for column, value in enumerate(shown, start=x + w - len(shown)):
@@ -63,7 +65,7 @@ def sparkline(
             previous = None
             continue
         if span:
-            row = y + h - 1 - round((value / 2 - low) / span * (h - 1))
+            row = y + h - 1 - round((value * scale - low) / span * (h - 1))
         else:
             row = y + h // 2
         # Reach back to the row next to the previous sample's, to leave no gap.

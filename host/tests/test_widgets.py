@@ -161,8 +161,8 @@ def test_sparkline_leaves_a_gap_for_a_missing_sample():
 
 
 @pytest.mark.parametrize("series", [[-1e308, 1e308], [0.0, 5e-324]])
-def test_sparkline_extreme_values_do_not_raise(series):
-    assert lit(spark(series))
+def test_sparkline_scales_extreme_ranges_to_the_box(series):
+    assert set(lit(spark(series))) == {(4, 3), (5, 0), (5, 1), (5, 2)}
 
 
 def test_sparkline_takes_any_iterable():
