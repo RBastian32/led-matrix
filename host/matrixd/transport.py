@@ -246,8 +246,11 @@ class Transport:
         remaining = self._deadline - self._clock()
         if remaining <= 0:
             return False
-        if remaining < WRITE_TIMEOUT_S:
-            self._port.write_timeout = remaining
+        timeout = min(remaining, WRITE_TIMEOUT_S)
+        if self._port.write_timeout != timeout:
+            # Known limitation: setting it reconfigures the port, so the write
+            # can start up to about 1 ms after the deadline.
+            self._port.write_timeout = timeout
         written = self._port.write(packet)
         if written != len(packet):
             # pyserial on Windows returns a short count for a canceled write.
