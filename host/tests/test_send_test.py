@@ -122,25 +122,30 @@ def test_a_silent_device_does_not_stretch_the_run(
     assert board.payloads(protocol.TYPE_FRAME) == []
 
 
-def test_no_frame_is_sent_after_the_deadline(board, clock, run, capsys):
+def delay_write(board, clock, wanted, seconds):
+    """Makes each write of a `wanted` packet take `seconds`."""
     open_port = board.open_port
 
     def open_slow_port(device):
         port = open_port(device)
         write = port.write
 
-        def slow_time_sync(data):
-            if data[2] == protocol.TYPE_TIME_SYNC:
-                clock.sleep(0.5)  # connects, but only after the deadline
+        def slow_write(data):
+            if data[2] == wanted:
+                clock.sleep(seconds)
             return write(data)
 
-        port.write = slow_time_sync
+        port.write = slow_write
         return port
 
     board.open_port = open_slow_port
-    assert run("send-test", "bars", "--seconds", "0.2") == 0
-    assert protocol.TYPE_TIME_SYNC in board.types()
-    assert board.payloads(protocol.TYPE_FRAME) == []
+
+
+def test_nothing_is_sent_after_the_deadline(board, clock, run, capsys):
+    # Connects, but only after the deadline.
+    delay_write(board, clock, protocol.TYPE_TIME_SYNC, 0.5)
+    assert run("send-test", "bars", "--seconds", "0.2", "--brightness", "15") == 0
+    assert board.types() == [protocol.TYPE_HELLO, protocol.TYPE_TIME_SYNC]
     assert capsys.readouterr().out == "sent 0 frames, 0 NAKs, 0 reconnects\n"
 
 
@@ -150,6 +155,14 @@ def test_a_stalled_write_does_not_stretch_the_run(board, clock, run, stalled):
     start = clock()
     assert run("send-test", "bars", "--seconds", "0.3") == 0
     assert clock() - start <= 0.3 + 0.1  # one frame interval at 10 FPS
+
+
+def test_a_stall_near_the_deadline_is_bounded_above_100_fps(board, clock, run):
+    delay_write(board, clock, protocol.TYPE_HELLO, 0.002)
+    board.stalled_write = protocol.TYPE_FRAME
+    start = clock()
+    assert run("send-test", "bars", "--fps", "1000", "--seconds", "0.0025") == 0
+    assert clock() - start == pytest.approx(0.0025)
 
 
 @pytest.mark.parametrize("seconds", ["5e-7", "1e-300"])

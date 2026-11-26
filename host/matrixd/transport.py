@@ -25,7 +25,6 @@ TIME_SYNC_S = 600.0
 KEEPALIVE_S = 1.0
 READ_TIMEOUT_S = 0.05
 WRITE_TIMEOUT_S = 1.0
-MIN_WRITE_TIMEOUT_S = 0.01  # for a write that starts at the deadline
 
 _SERIAL_ERRORS: tuple[type[Exception], ...] = (OSError,)
 try:
@@ -123,7 +122,7 @@ class Transport:
         """Connects when due; when connected, reads and re-sends TIME_SYNC.
 
         `deadline` on the clock bounds the wait for INFO, and the writes of
-        this call and of later send_frame calls.
+        this call and of later send_frame calls; none starts after it.
         """
         self._deadline = deadline
         if self._port is None:
@@ -168,7 +167,8 @@ class Transport:
         ):
             return False
         try:
-            self._write(protocol.TYPE_FRAME, payload)
+            if not self._write(protocol.TYPE_FRAME, payload):
+                return False
         except _SERIAL_ERRORS as error:
             self._drop(f"serial error: {error}")
             return False
@@ -205,9 +205,12 @@ class Transport:
                     f"{self._size[0]}x{self._size[1]}"
                 )
                 return
-            self._send_time_sync()
-            if self._brightness is not None:
-                self._write(protocol.TYPE_BRIGHTNESS, bytes([self._brightness]))
+            if not self._send_time_sync() or (
+                self._brightness is not None
+                and not self._write(protocol.TYPE_BRIGHTNESS, bytes([self._brightness]))
+            ):
+                self._drop("the deadline passed during the handshake")
+                return
         except _SERIAL_ERRORS as error:
             self._drop(f"serial error: {error}")
             return
@@ -228,22 +231,27 @@ class Transport:
                     return payload
         return None
 
-    def _send_time_sync(self) -> None:
+    def _send_time_sync(self) -> bool:
         unix = int(self._wall_clock())
-        self._write(
-            protocol.TYPE_TIME_SYNC, struct.pack("<Ih", unix, self._utc_offset(unix))
-        )
+        payload = struct.pack("<Ih", unix, self._utc_offset(unix))
+        if not self._write(protocol.TYPE_TIME_SYNC, payload):
+            return False
         self._synced_at = self._clock()
+        return True
 
-    def _write(self, type_: int, payload: bytes = b"") -> None:
+    def _write(self, type_: int, payload: bytes = b"") -> bool:
+        """Writes one packet; False when the deadline has passed instead."""
         packet = protocol.encode(type_, payload)
         remaining = self._deadline - self._clock()
+        if remaining <= 0:
+            return False
         if remaining < WRITE_TIMEOUT_S:
-            self._port.write_timeout = max(remaining, MIN_WRITE_TIMEOUT_S)
+            self._port.write_timeout = remaining
         written = self._port.write(packet)
         if written != len(packet):
             # pyserial on Windows returns a short count for a canceled write.
             raise OSError(f"short write: {written} of {len(packet)} bytes")
+        return True
 
     def _drop(self, problem: str) -> None:
         """Closes the port and schedules a retry; logs a new problem once."""

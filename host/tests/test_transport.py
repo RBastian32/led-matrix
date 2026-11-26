@@ -247,3 +247,31 @@ def test_close_closes_the_port(board, make_transport):
     link.close()
     assert board.ports[0].closed
     assert not link.connected
+
+
+def test_a_frame_whose_encoding_crosses_the_deadline_is_not_written(
+    board, clock, make_transport, monkeypatch
+):
+    link = make_transport()
+    link.poll(clock() + 0.0025)
+    encode = protocol.encode
+
+    def slow_encode(*args):
+        clock.sleep(0.003)
+        return encode(*args)
+
+    monkeypatch.setattr(protocol, "encode", slow_encode)
+    assert link.send_frame(FRAME_A) is False
+    assert board.payloads(protocol.TYPE_FRAME) == []
+    assert link.connected  # not a serial error: the last NAKs can still be read
+
+
+def test_an_expired_deadline_holds_back_the_time_sync(board, clock, make_transport):
+    link = make_transport()
+    link.poll()
+    clock.sleep(600)
+    link.poll(clock())
+    assert len(board.payloads(protocol.TYPE_TIME_SYNC)) == 1
+    assert link.connected
+    link.poll()
+    assert len(board.payloads(protocol.TYPE_TIME_SYNC)) == 2
