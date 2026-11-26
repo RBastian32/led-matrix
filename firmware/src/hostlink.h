@@ -65,10 +65,7 @@ void info_payload(uint8_t out[PROTO_LEN_INFO], uint16_t refresh_hz);
 // Queue of whole USB writes (replies and debug lines). An item goes to the
 // USB FIFO only when all of it fits, so a reply is never cut short and debug
 // text never lands inside one, and core0 never waits for the host.
-// The largest item; also at most the TinyUSB CDC TX FIFO (64 bytes at full
-// speed), so any item fits into an empty FIFO.
-#define TXQ_ITEM_MAX 64
-#define TXQ_ITEMS 8
+// TXQ_ITEM_MAX and TXQ_ITEMS are in config.h.
 
 typedef struct {
     uint8_t data[TXQ_ITEMS][TXQ_ITEM_MAX];
@@ -101,18 +98,28 @@ size_t txq_drain(txq_t *q, size_t room, txq_write_fn write, void *ctx);
 typedef struct {
     proto_parser_t parser;
     txq_t tx;
+    uint32_t session;  // The USB session that the parser and queue belong to.
     bool connected;
     uint64_t last_rx_ms;  // When the last bytes were fed.
 } hostlink_t;
 
-// Not connected, parser and queue empty.
+// Session 0, not connected, parser and queue empty.
 void hostlink_init(hostlink_t *l);
 
-// Records whether the host has the port open. When that changes, resets the
-// parser and empties the queue, so a packet cut off by the end of one session
-// cannot swallow the start of the next, and the next session gets no stale
-// reply.
-void hostlink_set_connected(hostlink_t *l, bool connected);
+// Called in the USB stack when the host opens or closes the port (the CDC
+// control line state changes): calls `flush_rx` with `ctx` to drop the bytes
+// the old session left in the USB RX FIFO, then counts a new `*session`.
+// Running in the USB stack, before it takes the new session's data, it never
+// drops a byte of the new session.
+void hostlink_line_state(volatile uint32_t *session, void (*flush_rx)(void *),
+                         void *ctx);
+
+// Records the USB session from hostlink_line_state and whether the host has
+// the port open, as sampled together with the bytes about to be fed. When
+// either changes, resets the parser and empties the queue, so a packet cut
+// off by the end of one session cannot swallow the start of the next, and the
+// next session gets no stale reply.
+void hostlink_set_session(hostlink_t *l, uint32_t session, bool connected);
 
 // Queues one reply packet. Returns false and queues nothing when the queue
 // is full.
@@ -130,9 +137,11 @@ size_t hostlink_rx_budget(const hostlink_t *l);
 void hostlink_reply(hostlink_t *l, const proto_parser_t *p,
                     uint16_t refresh_hz);
 
-// Records that bytes wait in the USB FIFO at `now_ms` but the budget is 0, so
-// the wait is the device's, not a gap from the host, and does not count
-// towards PROTO_INTERBYTE_TIMEOUT_MS.
+// Records that bytes wait in the USB FIFO at `now_ms` but the budget is 0.
+// Like hostlink_feed, it first drops a partial packet when no byte has
+// arrived for PROTO_INTERBYTE_TIMEOUT_MS before these bytes. From then on the
+// wait is the device's, not a gap from the host, and does not count towards
+// the timeout.
 void hostlink_rx_held(hostlink_t *l, uint64_t now_ms);
 
 // Called by hostlink_feed for each valid packet; `ctx` is the pointer given

@@ -97,20 +97,27 @@ size_t txq_drain(txq_t *q, size_t room, txq_write_fn write, void *ctx) {
 }
 
 // Starts a session: no partial packet, nothing queued.
-static void session_reset(hostlink_t *l, bool connected) {
+static void session_reset(hostlink_t *l, uint32_t session, bool connected) {
     proto_init(&l->parser);
     txq_init(&l->tx);
+    l->session = session;
     l->connected = connected;
     l->last_rx_ms = 0;
 }
 
 void hostlink_init(hostlink_t *l) {
-    session_reset(l, false);
+    session_reset(l, 0, false);
 }
 
-void hostlink_set_connected(hostlink_t *l, bool connected) {
-    if (connected != l->connected) {
-        session_reset(l, connected);
+void hostlink_line_state(volatile uint32_t *session, void (*flush_rx)(void *),
+                         void *ctx) {
+    flush_rx(ctx);
+    *session = *session + 1;
+}
+
+void hostlink_set_session(hostlink_t *l, uint32_t session, bool connected) {
+    if (session != l->session || connected != l->connected) {
+        session_reset(l, session, connected);
     }
 }
 
@@ -136,8 +143,18 @@ void hostlink_reply(hostlink_t *l, const proto_parser_t *p,
     }
 }
 
-void hostlink_rx_held(hostlink_t *l, uint64_t now_ms) {
+// Notes input seen at `now_ms`. After a gap of PROTO_INTERBYTE_TIMEOUT_MS
+// since the last input, drops any partial packet first; resetting a parser
+// that is hunting for the magic changes nothing.
+static void note_rx(hostlink_t *l, uint64_t now_ms) {
+    if (now_ms - l->last_rx_ms >= PROTO_INTERBYTE_TIMEOUT_MS) {
+        proto_init(&l->parser);
+    }
     l->last_rx_ms = now_ms;
+}
+
+void hostlink_rx_held(hostlink_t *l, uint64_t now_ms) {
+    note_rx(l, now_ms);
 }
 
 void hostlink_feed(hostlink_t *l, const uint8_t *data, size_t n,
@@ -145,11 +162,7 @@ void hostlink_feed(hostlink_t *l, const uint8_t *data, size_t n,
     if (n == 0) {
         return;
     }
-    // Resetting a parser that is hunting for the magic changes nothing.
-    if (now_ms - l->last_rx_ms >= PROTO_INTERBYTE_TIMEOUT_MS) {
-        proto_init(&l->parser);
-    }
-    l->last_rx_ms = now_ms;
+    note_rx(l, now_ms);
     for (size_t i = 0; i < n; i++) {
         switch (proto_feed(&l->parser, data[i])) {
             case PROTO_EVENT_PACKET:

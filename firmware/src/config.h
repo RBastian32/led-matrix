@@ -50,6 +50,16 @@
 // for the next magic (SPEC §4.4).
 #define PROTO_INTERBYTE_TIMEOUT_MS 100u
 
+// USB buffers on core0 (SPEC §4.4).
+// Bytes read from USB per main-loop pass: one full-speed USB packet.
+#define USB_RX_CHUNK 64
+// The largest queued USB write (a reply or a debug line); also at most the
+// TinyUSB CDC TX FIFO (64 bytes at full speed), so any item fits into an
+// empty FIFO.
+#define TXQ_ITEM_MAX 64
+// Queued USB writes; with PROTO_HEADER_LEN this also bounds each USB read.
+#define TXQ_ITEMS 8
+
 // ADC reference voltage and resolution, for the on-die temperature sensor.
 #define ADC_VREF 3.3f
 #define ADC_BITS 12

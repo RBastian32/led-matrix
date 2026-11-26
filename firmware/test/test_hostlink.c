@@ -206,14 +206,14 @@ static hostlink_t link;  // static: the parser holds a whole FRAME payload
 
 static void test_session_resets_interrupted_frame(void) {
     hostlink_init(&link);
-    hostlink_set_connected(&link, true);
+    hostlink_set_session(&link, 1, true);
     // The session ends half-way through a FRAME.
     static uint8_t frame[PROTO_MAX_PACKET];
     static const uint8_t pixels[PROTO_LEN_FRAME];
     proto_encode(PROTO_TYPE_FRAME, pixels, PROTO_LEN_FRAME, frame);
     CHECK(feed(&link, frame, PROTO_HEADER_LEN + 100) == PROTO_EVENT_NONE);
-    hostlink_set_connected(&link, false);
-    hostlink_set_connected(&link, true);
+    hostlink_set_session(&link, 2, false);
+    hostlink_set_session(&link, 3, true);
     // The next session's HELLO is a packet, not FRAME payload.
     uint8_t hello[PROTO_HEADER_LEN + PROTO_CRC_LEN];
     proto_encode(PROTO_TYPE_HELLO, NULL, 0, hello);
@@ -221,14 +221,26 @@ static void test_session_resets_interrupted_frame(void) {
     CHECK(link.parser.type == PROTO_TYPE_HELLO);
 }
 
+static void test_new_session_while_connected_resets(void) {
+    hostlink_init(&link);
+    hostlink_set_session(&link, 1, true);
+    uint8_t ping[PROTO_HEADER_LEN + PROTO_CRC_LEN];
+    proto_encode(PROTO_TYPE_PING, NULL, 0, ping);
+    feed(&link, ping, 3);
+    // The host closed and reopened the port between two main-loop passes:
+    // still connected, but a new session.
+    hostlink_set_session(&link, 3, true);
+    CHECK(feed(&link, ping + 3, sizeof ping - 3) == PROTO_EVENT_NONE);
+}
+
 static void test_session_unchanged_keeps_parser(void) {
     hostlink_init(&link);
-    hostlink_set_connected(&link, true);
+    hostlink_set_session(&link, 1, true);
     uint8_t ping[PROTO_HEADER_LEN + PROTO_CRC_LEN];
     proto_encode(PROTO_TYPE_PING, NULL, 0, ping);
     feed(&link, ping, 3);
     // Still the same session: the rest of the PING completes it.
-    hostlink_set_connected(&link, true);
+    hostlink_set_session(&link, 1, true);
     CHECK(feed(&link, ping + 3, sizeof ping - 3) == PROTO_EVENT_PACKET);
     CHECK(link.parser.type == PROTO_TYPE_PING);
 }
@@ -253,7 +265,7 @@ static void test_session_clears_tx_queue(void) {
     hostlink_init(&link);
     const uint8_t msg[] = "stale\n";
     CHECK(txq_push(&link.tx, msg, sizeof msg - 1));
-    hostlink_set_connected(&link, true);
+    hostlink_set_session(&link, 1, true);
     uint8_t out[TXQ_ITEM_MAX];
     CHECK(drain(&link.tx, TXQ_ITEM_MAX, out) == 0);
 }
@@ -337,7 +349,7 @@ static void on_packet(const proto_parser_t *p, void *ctx) {
 // Starts a session on the shared link; returns a log for its packets.
 static packet_log_t connected_link(void) {
     hostlink_init(&link);
-    hostlink_set_connected(&link, true);
+    hostlink_set_session(&link, 1, true);
     return (packet_log_t){.link = &link};
 }
 
@@ -470,6 +482,79 @@ static void test_held_reads_do_not_time_out(void) {
     CHECK(log.packets == 1 && log.last_type == PROTO_TYPE_PING);
 }
 
+// Fills the queue, so that the budget is 0 and USB bytes are held.
+static void fill_queue(void) {
+    while (link.tx.count < TXQ_ITEMS) {
+        CHECK(txq_push(&link.tx, (const uint8_t *)"x", 1));
+    }
+    CHECK(hostlink_rx_budget(&link) == 0);
+}
+
+static void test_held_input_after_expiry_resets_parser(void) {
+    packet_log_t log = connected_link();
+    static uint8_t frame[PROTO_MAX_PACKET];
+    static const uint8_t pixels[PROTO_LEN_FRAME];
+    proto_encode(PROTO_TYPE_FRAME, pixels, PROTO_LEN_FRAME, frame);
+    hostlink_feed(&link, frame, PROTO_HEADER_LEN, 1000, on_packet, &log);
+    // The host went quiet past the timeout; then a HELLO arrives while the
+    // queue is full, so the device holds it.
+    fill_queue();
+    hostlink_rx_held(&link, 1000 + PROTO_INTERBYTE_TIMEOUT_MS);
+    uint8_t out[TXQ_ITEMS * TXQ_ITEM_MAX];
+    drain(&link.tx, sizeof out, out);
+    uint8_t hello[PROTO_HEADER_LEN + PROTO_CRC_LEN];
+    proto_encode(PROTO_TYPE_HELLO, NULL, 0, hello);
+    hostlink_feed(&link, hello, sizeof hello,
+                  1000 + PROTO_INTERBYTE_TIMEOUT_MS + 1, on_packet, &log);
+    // The gap before the hold dropped the stale header: the HELLO gets INFO.
+    CHECK(log.packets == 1 && log.last_type == PROTO_TYPE_HELLO);
+    const size_t sent = drain(&link.tx, sizeof out, out);
+    CHECK(count_packets(out, sent, PROTO_TYPE_INFO) == 1);
+}
+
+// A stand-in for the TinyUSB CDC RX FIFO.
+typedef struct {
+    uint8_t b[2 * PROTO_MAX_PACKET];
+    size_t n;
+} fake_fifo_t;
+
+static void fifo_put(fake_fifo_t *f, const uint8_t *data, size_t n) {
+    memcpy(f->b + f->n, data, n);
+    f->n += n;
+}
+
+static void fifo_flush(void *ctx) {
+    ((fake_fifo_t *)ctx)->n = 0;
+}
+
+static void test_reconnect_drops_stale_fifo_bytes(void) {
+    static fake_fifo_t fifo;
+    fifo.n = 0;
+    uint32_t session = 1;
+    packet_log_t log = connected_link();
+    // The old session sent a FRAME header and part of its payload. The
+    // device read the header; the rest is still in the FIFO when the host
+    // closes and reopens the port.
+    static uint8_t frame[PROTO_MAX_PACKET];
+    static const uint8_t pixels[PROTO_LEN_FRAME];
+    proto_encode(PROTO_TYPE_FRAME, pixels, PROTO_LEN_FRAME, frame);
+    hostlink_feed(&link, frame, PROTO_HEADER_LEN, 1000, on_packet, &log);
+    fifo_put(&fifo, frame + PROTO_HEADER_LEN, 20);
+    hostlink_line_state(&session, fifo_flush, &fifo);  // close
+    hostlink_line_state(&session, fifo_flush, &fifo);  // open
+    // The new session's HELLO arrives at once, before the next read.
+    uint8_t hello[PROTO_HEADER_LEN + PROTO_CRC_LEN];
+    proto_encode(PROTO_TYPE_HELLO, NULL, 0, hello);
+    fifo_put(&fifo, hello, sizeof hello);
+    // One read takes the whole FIFO with the session it belongs to.
+    hostlink_set_session(&link, session, true);
+    hostlink_feed(&link, fifo.b, fifo.n, 1000, on_packet, &log);
+    CHECK(log.packets == 1 && log.last_type == PROTO_TYPE_HELLO);
+    uint8_t out[TXQ_ITEM_MAX];
+    const size_t sent = drain(&link.tx, sizeof out, out);
+    CHECK(count_packets(out, sent, PROTO_TYPE_INFO) == 1);
+}
+
 static void test_self_test_steps(void) {
     CHECK(self_test_step_at(0) == 0);
     CHECK(self_test_step_at(199) == 0);
@@ -496,6 +581,7 @@ int main(void) {
     RUN_TEST(test_frame_decode);
     RUN_TEST(test_info_payload);
     RUN_TEST(test_session_resets_interrupted_frame);
+    RUN_TEST(test_new_session_while_connected_resets);
     RUN_TEST(test_session_unchanged_keeps_parser);
     RUN_TEST(test_session_clears_tx_queue);
     RUN_TEST(test_txq_partial_space_waits_for_whole_reply);
@@ -508,6 +594,8 @@ int main(void) {
     RUN_TEST(test_interbyte_timeout_resets_parser);
     RUN_TEST(test_interbyte_gap_under_timeout_keeps_parser);
     RUN_TEST(test_held_reads_do_not_time_out);
+    RUN_TEST(test_held_input_after_expiry_resets_parser);
+    RUN_TEST(test_reconnect_drops_stale_fifo_bytes);
     RUN_TEST(test_self_test_steps);
     return test_failures ? 1 : 0;
 }

@@ -8,6 +8,7 @@
 #include "config.h"
 #include "fallback.h"
 #include "hardware/adc.h"
+#include "hardware/sync.h"
 #include "hardware/watchdog.h"
 #include "hostlink.h"
 #include "hub75.h"
@@ -25,10 +26,10 @@
 // A hung core0 stops feeding the watchdog and reboots within this time,
 // well inside the 2 s of SPEC §4.5.
 #define WATCHDOG_TIMEOUT_MS 1000
-// Bytes read from USB per main-loop pass: one full-speed USB packet.
-#define RX_CHUNK 64
 
 static hostlink_t link;
+// Counts the USB sessions; the USB stack moves it on in tud_cdc_line_state_cb.
+static volatile uint32_t usb_session;
 static frame_watch_t frames;
 static time_sync_t clock_sync;
 // The latest measured refresh rate, reported in INFO; 0 until measured.
@@ -144,22 +145,50 @@ static void handle_packet(const proto_parser_t *p, void *ctx) {
     }
 }
 
+static void flush_rx(void *ctx) {
+    (void)ctx;
+    tud_cdc_read_flush();
+}
+
+// TinyUSB calls this from tud_task when the host opens or closes the port,
+// before it takes any data that the host sends after that. Dropping the old
+// session's unread bytes here, under the SDK's USB lock, keeps them from
+// reaching the next session's parser.
+void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
+    (void)itf;
+    (void)dtr;
+    (void)rts;
+    hostlink_line_state(&usb_session, flush_rx, NULL);
+}
+
+// Reads up to `max` bytes from the USB RX FIFO into `buf` and records the
+// session they belong to. tud_task, which runs tud_cdc_line_state_cb, runs
+// in an IRQ on core0, so with interrupts off it cannot change the session
+// between the sample and the read. Returns the bytes read; sets `*waiting`
+// when bytes are left in the FIFO.
+static size_t usb_read(uint8_t *buf, size_t max, bool *waiting) {
+    const uint32_t irq = save_and_disable_interrupts();
+    const uint32_t session = usb_session;
+    const bool connected = tud_cdc_connected();
+    const size_t n = max > 0 ? tud_cdc_read(buf, (uint32_t)max) : 0;
+    *waiting = tud_cdc_available() > 0;
+    restore_interrupts(irq);
+    hostlink_set_session(&link, session, connected);
+    return n;
+}
+
 // Reads up to one chunk of USB bytes, but no more than the reply queue has
 // room to answer, and feeds it to the parser. The rest waits in the USB FIFO.
 static void poll_usb(void) {
-    char chunk[RX_CHUNK];
+    uint8_t chunk[USB_RX_CHUNK];
     const size_t budget = hostlink_rx_budget(&link);
-    if (budget == 0) {
-        if (tud_cdc_available() > 0) {
-            hostlink_rx_held(&link, now_ms());
-        }
-        return;
-    }
-    const int n = stdio_usb.in_chars(
-        chunk, (int)(budget < sizeof chunk ? budget : sizeof chunk));
+    bool waiting;
+    const size_t n =
+        usb_read(chunk, budget < sizeof chunk ? budget : sizeof chunk, &waiting);
     if (n > 0) {
-        hostlink_feed(&link, (const uint8_t *)chunk, (size_t)n, now_ms(),
-                      handle_packet, NULL);
+        hostlink_feed(&link, chunk, n, now_ms(), handle_packet, NULL);
+    } else if (waiting) {
+        hostlink_rx_held(&link, now_ms());
     }
 }
 
@@ -251,7 +280,8 @@ int main(void) {
     const uint64_t boot_ms = now_ms();
     while (true) {
         watchdog_update();
-        hostlink_set_connected(&link, stdio_usb_connected());
+        bool waiting;
+        usb_read(NULL, 0, &waiting);  // Follows the session during the self-test.
         if (!run_self_test(boot_ms)) {
             run_host();
         }
