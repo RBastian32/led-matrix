@@ -21,7 +21,18 @@ BLUE = (0, 0, 255)
 RAMP = (GREEN, YELLOW, RED)
 NAN = float("nan")
 INF = float("inf")
-NAMES = "sun cloud rain snow football gpu cpu brain clock bell".split()
+NAMES = [
+    "sun",
+    "cloud",
+    "rain",
+    "snow",
+    "football",
+    "gpu",
+    "cpu",
+    "brain",
+    "clock",
+    "bell",
+]
 
 
 def lit(image):
