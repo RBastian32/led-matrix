@@ -64,6 +64,7 @@ class FakePort:
         self.board.check()
         type_, length = struct.unpack_from("<BH", data, 2)
         assert type_ in HOST_LENS
+        self.board.clock.sleep(self.board.write_delay.get(type_, 0))
         payload = data[protocol.HEADER_LEN : protocol.HEADER_LEN + length]
         assert data == protocol.encode(type_, payload)
         if type_ == self.board.stalled_write:
@@ -95,6 +96,7 @@ class FakeBoard:
         self.broken = False  # the open port raises, as after an unplug
         self.short_write = None  # packet type whose next write is cut short
         self.stalled_write = None  # packet type the device stops taking
+        self.write_delay = {}  # packet type -> seconds each write takes
         self.stale = b""  # waiting in the input buffer at open
         self.before_info = b""  # arrives after HELLO, ahead of INFO
         self.packets = []

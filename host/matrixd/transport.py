@@ -205,10 +205,11 @@ class Transport:
                     f"{self._size[0]}x{self._size[1]}"
                 )
                 return
-            if not self._send_time_sync() or (
-                self._brightness is not None
-                and not self._write(protocol.TYPE_BRIGHTNESS, bytes([self._brightness]))
-            ):
+            sent = self._send_time_sync()
+            if sent and self._brightness is not None:
+                level = bytes([self._brightness])
+                sent = self._write(protocol.TYPE_BRIGHTNESS, level)
+            if not sent:
                 self._drop("the deadline passed during the handshake")
                 return
         except _SERIAL_ERRORS as error:
