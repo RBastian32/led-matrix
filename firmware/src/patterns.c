@@ -1,5 +1,7 @@
 #include "patterns.h"
 
+#include <stddef.h>
+
 void pattern_solid(rgb_t fb[PANEL_H][PANEL_W], rgb_t colour) {
     for (int y = 0; y < PANEL_H; y++) {
         for (int x = 0; x < PANEL_W; x++) {
@@ -35,35 +37,32 @@ void pattern_orientation(rgb_t fb[PANEL_H][PANEL_W]) {
     fb[PANEL_H - 1][0] = PATTERN_BLUE;
 }
 
-enum { PAT_RED, PAT_GREEN, PAT_BLUE, PAT_WHITE, PAT_GRADIENT, PAT_ORIENT,
-       PAT_COUNT };
+// The looped sequence. A pattern with no draw function is a solid colour.
+static const struct {
+    void (*draw)(rgb_t fb[PANEL_H][PANEL_W]);
+    rgb_t solid;
+    uint32_t duration_ms;
+} sequence[] = {
+    {NULL, RGB(255, 0, 0), 1000},
+    {NULL, RGB(0, 255, 0), 1000},
+    {NULL, RGB(0, 0, 255), 1000},
+    {NULL, RGB(255, 255, 255), 1000},
+    {pattern_gradient, 0, 2000},
+    {pattern_orientation, 0, 5000},
+};
 
-static const uint32_t durations_ms[PAT_COUNT] = {1000, 1000, 1000, 1000,
-                                                 2000, 5000};
+int pattern_count(void) {
+    return (int)(sizeof sequence / sizeof sequence[0]);
+}
 
-int pattern_count(void) { return PAT_COUNT; }
-
-uint32_t pattern_duration_ms(int index) { return durations_ms[index]; }
+uint32_t pattern_duration_ms(int index) {
+    return sequence[index].duration_ms;
+}
 
 void pattern_draw(int index, rgb_t fb[PANEL_H][PANEL_W]) {
-    switch (index) {
-        case PAT_RED:
-            pattern_solid(fb, RGB(255, 0, 0));
-            break;
-        case PAT_GREEN:
-            pattern_solid(fb, RGB(0, 255, 0));
-            break;
-        case PAT_BLUE:
-            pattern_solid(fb, RGB(0, 0, 255));
-            break;
-        case PAT_WHITE:
-            pattern_solid(fb, RGB(255, 255, 255));
-            break;
-        case PAT_GRADIENT:
-            pattern_gradient(fb);
-            break;
-        default:
-            pattern_orientation(fb);
-            break;
+    if (sequence[index].draw) {
+        sequence[index].draw(fb);
+    } else {
+        pattern_solid(fb, sequence[index].solid);
     }
 }
