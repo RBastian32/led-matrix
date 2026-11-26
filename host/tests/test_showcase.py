@@ -38,10 +38,10 @@ def test_the_showcase_uses_every_font_widget_and_icon(monkeypatch):
     record("icon", icons, 3)
     record("hbar")
     record("sparkline")
-    record("ScrollText")
+    record("message_marquee")
     every_page(Showcase(32, 16))
     assert fonts == {TINY, SMALL, NORMAL, BIG}
-    assert widgets == {"text", "icon", "hbar", "sparkline", "ScrollText"}
+    assert widgets == {"text", "icon", "hbar", "sparkline", "message_marquee"}
     assert icons == set(ICONS)
 
 

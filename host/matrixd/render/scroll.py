@@ -4,7 +4,7 @@ import math
 
 from PIL import Image
 
-from matrixd.render.fonts import Font
+from matrixd.render.fonts import NORMAL, Font
 from matrixd.render.text import text, text_width
 
 SPEED = 10  # pixels per second
@@ -53,3 +53,11 @@ class ScrollText:
         for left in lefts:
             text(strip, left, 0, self.s, self.font, self.color)
         canvas.paste(strip, box)
+
+
+def message_marquee(
+    s: str, color: tuple[int, int, int], width: int, height: int
+) -> ScrollText:
+    """s in the normal font across the panel, centred top to bottom."""
+    y = (height - NORMAL.height) // 2
+    return ScrollText(s, NORMAL, color, 0, y, width)

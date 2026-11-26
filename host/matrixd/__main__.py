@@ -13,8 +13,7 @@ from matrixd import protocol
 from matrixd.animations import ANIMATIONS, Demo
 from matrixd.patterns import PATTERNS
 from matrixd.render.canvas import new_canvas, pixels
-from matrixd.render.fonts import NORMAL
-from matrixd.render.scroll import ScrollText
+from matrixd.render.scroll import message_marquee
 from matrixd.showcase import Showcase
 from matrixd.sim import show_window, write_pngs
 from matrixd.transport import Transport, is_matrix, open_serial, usb_product
@@ -143,8 +142,7 @@ def frame_source(
 ):
     """A (frame number, seconds in) -> pixels function for the named pattern."""
     if name == "text":
-        y = (height - NORMAL.height) // 2
-        marquee = ScrollText(message, NORMAL, TEXT_COLOUR, 0, y, width)
+        marquee = message_marquee(message, TEXT_COLOUR, width, height)
 
         def text_frame(frame, elapsed):
             canvas = new_canvas(width, height)
@@ -232,11 +230,12 @@ def main(
     if args.command == "sim":
         return sim_command(args, width, height, clock)
     if args.seconds is None:
-        cycles = {
-            "demo": Demo.CYCLE_SECONDS,
-            "showcase": Showcase(width, height).cycle_seconds,
-        }
-        args.seconds = cycles.get(args.pattern, DEFAULT_SECONDS)
+        if args.pattern == "demo":
+            args.seconds = Demo.CYCLE_SECONDS
+        elif args.pattern == "showcase":
+            args.seconds = Showcase(width, height).cycle_seconds
+        else:
+            args.seconds = DEFAULT_SECONDS
     link = Transport(
         width,
         height,

@@ -12,7 +12,7 @@ from PIL import Image
 from matrixd.render.canvas import new_canvas
 from matrixd.render.fonts import BIG, NORMAL, SMALL, TINY, Font
 from matrixd.render.icons import ICONS, icon
-from matrixd.render.scroll import ScrollText
+from matrixd.render.scroll import message_marquee
 from matrixd.render.text import text
 from matrixd.render.widgets import hbar, sparkline
 
@@ -45,6 +45,8 @@ class Showcase:
 
     def __init__(self, width: int, height: int):
         self.width, self.height = width, height
+        message = "Scrolling text 0123456789"
+        self.marquee = message_marquee(message, YELLOW, width, height)
         names = list(ICONS)
         self.pages = [
             self._lines(TINY, "ABC 123", "xyz !?%"),
@@ -93,9 +95,7 @@ class Showcase:
         sparkline(canvas, 0, 1, self.width, self.height - 2, series, CYAN)
 
     def _marquee(self, canvas: Image.Image, into: float) -> None:
-        y = (self.height - NORMAL.height) // 2
-        message = "Scrolling text 0123456789"
-        ScrollText(message, NORMAL, YELLOW, 0, y, self.width).draw(canvas, into)
+        self.marquee.draw(canvas, into)
 
     def _icons(self, names: list[str], canvas: Image.Image, into: float) -> None:
         for n, name in enumerate(names):
