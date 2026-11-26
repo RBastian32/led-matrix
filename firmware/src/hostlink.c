@@ -125,10 +125,10 @@ void hostlink_usb_reset(volatile usb_session_t *s) {
 }
 
 void hostlink_set_session(hostlink_t *l, uint32_t session, bool connected) {
-    // `connected` also covers a USB reset or unmount, which ends the session
-    // without a line state change.
-    if (session != l->session || connected != l->connected) {
+    if (session != l->session) {
         session_reset(l, session, connected);
+    } else {
+        l->connected = connected;
     }
 }
 

@@ -617,6 +617,44 @@ static void test_usb_reset_ends_session(void) {
     CHECK(log.packets == 0);
 }
 
+static void test_suspend_preserves_parser_and_queue(void) {
+    // USB suspend makes tud_cdc_connected() return false even while DTR
+    // remains asserted.  The session count does NOT change — only the
+    // connected flag flips.  The fix in hostlink_set_session must not
+    // reset the parser or clear the TX queue for that case.
+    hostlink_init(&link);
+    hostlink_set_session(&link, 1, true);
+    packet_log_t log = {.link = &link};
+
+    // Queue a PONG reply.
+    CHECK(hostlink_send(&link, PROTO_TYPE_PONG, NULL, 0));
+    CHECK(link.tx.count == 1);
+
+    // Feed the first half of a PING so the parser is mid-packet.
+    uint8_t ping[PROTO_HEADER_LEN + PROTO_CRC_LEN];
+    proto_encode(PROTO_TYPE_PING, NULL, 0, ping);
+    hostlink_feed(&link, ping, 3, 1000, on_packet, &log);
+
+    // Simulate USB suspend: same session, connected goes false.
+    hostlink_set_session(&link, 1, false);
+    // Parser must NOT have been reset — it still expects the remainder.
+    CHECK(link.tx.count == 1);  // TX queue survived.
+
+    // Simulate USB resume: same session, connected goes true again.
+    hostlink_set_session(&link, 1, true);
+    CHECK(link.tx.count == 1);
+
+    // The rest of the PING completes — parser state survived.
+    hostlink_feed(&link, ping + 3, sizeof ping - 3, 1001, on_packet, &log);
+    CHECK(log.packets == 1);
+    CHECK(link.parser.type == PROTO_TYPE_PING);
+
+    // The original PONG is still queued, plus the new PONG from this PING.
+    uint8_t out[2 * TXQ_ITEM_MAX];
+    const size_t sent = drain(&link.tx, sizeof out, out);
+    CHECK(count_packets(out, sent, PROTO_TYPE_PONG) == 2);
+}
+
 static void test_self_test_steps(void) {
     CHECK(self_test_step_at(0) == 0);
     CHECK(self_test_step_at(199) == 0);
@@ -661,6 +699,7 @@ int main(void) {
     RUN_TEST(test_same_dtr_keeps_session);
     RUN_TEST(test_dtr_edges_count_sessions);
     RUN_TEST(test_usb_reset_ends_session);
+    RUN_TEST(test_suspend_preserves_parser_and_queue);
     RUN_TEST(test_self_test_steps);
     return test_failures ? 1 : 0;
 }

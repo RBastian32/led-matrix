@@ -129,10 +129,11 @@ void hostlink_line_state(volatile usb_session_t *s, bool dtr,
 void hostlink_usb_reset(volatile usb_session_t *s);
 
 // Records the USB session from hostlink_line_state and whether the host has
-// the port open, as sampled together with the bytes about to be fed. When
-// either changes, resets the parser and empties the queue, so a packet cut
-// off by the end of one session cannot swallow the start of the next, and the
-// next session gets no stale reply.
+// the port open, as sampled together with the bytes about to be fed. When the
+// session changes (DTR edge, USB reset or unplug), it resets the parser and
+// empties the queue. When only `connected` changes (USB suspend/resume while
+// DTR remains), it updates the connected flag without resetting, so parser
+// state and queued replies survive a suspend.
 void hostlink_set_session(hostlink_t *l, uint32_t session, bool connected);
 
 // Queues one reply packet. Returns false and queues nothing when the queue
