@@ -61,7 +61,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--fps", type=_positive_int, default=10, help="frames per second (default 10)"
     )
     send_test.add_argument(
-        "--seconds", type=_positive_float, default=10, help="run time (default 10)"
+        "--seconds",
+        type=_positive_float,
+        help=f"run time (default 10; demo: one full cycle, {Demo.CYCLE_SECONDS})",
     )
     send_test.add_argument(
         "--brightness", type=_percent, help="set the brightness, 0-100 percent"
@@ -181,6 +183,8 @@ def main(
         return 2
     if args.command == "list-ports":
         return list_ports_command(serial_port, list_ports)
+    if args.seconds is None:
+        args.seconds = Demo.CYCLE_SECONDS if args.pattern == "demo" else 10
     link = Transport(
         width,
         height,

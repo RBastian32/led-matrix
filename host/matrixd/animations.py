@@ -211,6 +211,7 @@ class Demo:
     """Cycles through the animations, DEMO_SECONDS each."""
 
     DEMO_SECONDS = 10
+    CYCLE_SECONDS = DEMO_SECONDS * len(ANIMATIONS)
 
     def __init__(self, width: int, height: int, seed: int | None = None):
         self.animations = [cls(width, height, seed) for cls in ANIMATIONS.values()]

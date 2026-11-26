@@ -8,6 +8,8 @@ from matrixd.animations import ANIMATIONS, Fire, Life, Plasma, Rain, life_next
 
 NAMES = ["plasma", "fire", "rain", "life"]
 SIZES = [(32, 16), (8, 4)]
+# The CLI tests' config: the simulated board and the expected frames both use it.
+PANEL = {"width": 12, "height": 8}
 
 BLINKER = {(3, 2), (3, 3), (3, 4)}
 GLIDER = {(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)}
@@ -192,9 +194,13 @@ def test_life_reseeds_after_a_repeated_state(still):
 
 
 @pytest.fixture
-def sent(board, run):
+def sent(board, run, tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text("[panel]\n" + "".join(f"{k} = {v}\n" for k, v in PANEL.items()))
+    board.width, board.height = PANEL["width"], PANEL["height"]
+
     def sent(*argv):
-        assert run("send-test", *argv) == 0
+        assert run("send-test", *argv, "--config", str(config)) == 0
         payloads = board.payloads(protocol.TYPE_FRAME)
         board.packets.clear()
         return payloads
@@ -206,6 +212,15 @@ def packed(frames):
     return [protocol.pack_frame(frame) for frame in frames]
 
 
+def cli_frames(name, count):
+    return frames_of(name, count, seed=5, **PANEL)
+
+
+def demo_cycle():
+    """The first 40 s of demo at 10 FPS: 100 frames of each animation."""
+    return [frame for name in NAMES for frame in cli_frames(name, 100)]
+
+
 def changes(payloads):
     """What the link sends of them: it skips a repeat of the last frame."""
     return [payload for payload, _ in itertools.groupby(payloads)]
@@ -214,7 +229,7 @@ def changes(payloads):
 @pytest.mark.parametrize("name", NAMES)
 def test_send_test_streams_an_animation_with_a_seed(sent, capsys, name):
     payloads = sent(name, "--seed", "5", "--seconds", "1")
-    assert payloads == changes(packed(frames_of(name, 10, seed=5)))
+    assert payloads == changes(packed(cli_frames(name, 10)))
     summary = f"sent {len(payloads)} frames, 0 NAKs, 0 reconnects\n"
     assert capsys.readouterr().out == summary
 
@@ -223,19 +238,20 @@ def test_send_test_picks_a_random_seed_by_default(sent):
     assert sent("plasma", "--seconds", "1") != sent("plasma", "--seconds", "1")
 
 
+def test_demo_shows_a_full_cycle_by_default(sent):
+    assert sent("demo", "--seed", "5") == changes(packed(demo_cycle()))
+
+
 def test_demo_cycles_the_four_animations_every_10_seconds(sent):
     payloads = sent("demo", "--seed", "5", "--seconds", "50")
-    # 100 frames of each, then back to the first one, which carries on.
-    plasma = frames_of("plasma", 200, seed=5)
-    expected = plasma[:100]
-    for name in NAMES[1:]:
-        expected += frames_of(name, 100, seed=5)
-    assert payloads == changes(packed(expected + plasma[100:]))
+    # After the cycle, back to the first one, which carries on.
+    expected = demo_cycle() + cli_frames("plasma", 200)[100:]
+    assert payloads == changes(packed(expected))
 
 
 def test_demo_switches_on_time_at_another_frame_rate(sent):
     payloads = sent("demo", "--seed", "5", "--fps", "30", "--seconds", "11")
-    expected = frames_of("plasma", 300, seed=5) + frames_of("fire", 30, seed=5)
+    expected = cli_frames("plasma", 300) + cli_frames("fire", 30)
     assert payloads == changes(packed(expected))
 
 
