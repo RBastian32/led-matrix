@@ -175,3 +175,32 @@ def test_out_of_range_options_are_rejected(option):
     with pytest.raises(SystemExit) as exc:
         main(["sim", *option])
     assert exc.value.code == 2
+
+
+def test_a_reused_directory_holds_only_the_latest_export(tmp_path):
+    out = tmp_path / "frames"
+    argv = ["sim", "--out", str(out), "--scale", "1", "--fps", "5"]
+    assert main([*argv, "--seconds", "2"]) == 0
+    others = ["frame_99999.txt", "frame_final.png", "notes.png"]
+    for name in others:
+        (out / name).write_text("keep")
+    assert main([*argv, "--seconds", "0.8"]) == 0
+    frames = [f"frame_{n:05d}.png" for n in range(4)]
+    assert sorted(p.name for p in out.iterdir()) == sorted(frames + others)
+
+
+def test_render_time_does_not_lower_the_frame_rate(fake_tk, clock, monkeypatch):
+    draw = Showcase.draw
+    start = clock()
+    times = []
+
+    def slow_draw(showcase, elapsed):
+        times.append(elapsed)
+        clock.sleep(0.1)
+        return draw(showcase, elapsed)
+
+    monkeypatch.setattr(Showcase, "draw", slow_draw)
+    argv = ["sim", "--seconds", "1", "--fps", "4"]
+    assert main(argv, clock=clock) == 0
+    assert times == pytest.approx([0, 0.25, 0.5, 0.75], abs=0.002)
+    assert clock() - start == pytest.approx(1, abs=0.01)

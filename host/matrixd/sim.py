@@ -1,5 +1,6 @@
 """matrixd sim: the frames in a window or as PNG files, with no board."""
 
+import re
 import signal
 import sys
 import time
@@ -17,7 +18,10 @@ def _enlarge(frame: Image.Image, scale: int) -> Image.Image:
 
 
 def write_pngs(render: Render, out: str, scale: int, fps: int, seconds: float) -> int:
-    """Writes frame_00000.png onwards into `out`, as fast as it can."""
+    """Writes frame_00000.png onwards into `out`, as fast as it can.
+
+    Higher-numbered frames left there by an earlier run are deleted.
+    """
     directory = Path(out)
     try:
         directory.mkdir(parents=True, exist_ok=True)
@@ -27,6 +31,10 @@ def write_pngs(render: Render, out: str, scale: int, fps: int, seconds: float) -
             image = _enlarge(render(number / fps), scale)
             image.save(directory / f"frame_{number:05d}.png")
             number += 1
+        for path in directory.glob("frame_*.png"):
+            match = re.fullmatch(r"frame_(\d{5,})\.png", path.name)
+            if match and int(match[1]) >= number:
+                path.unlink()
     except OSError as error:
         print(f"matrixd sim: cannot write to {out}: {error}", file=sys.stderr)
         return 2
@@ -60,8 +68,10 @@ def show_window(
     label.pack()
     stop = False
     start = clock()
+    due = 0.0  # when the current frame was due, in seconds from the start
 
     def tick() -> None:
+        nonlocal due
         elapsed = clock() - start
         if stop or (seconds is not None and elapsed >= seconds - 1e-6):
             root.destroy()
@@ -69,10 +79,10 @@ def show_window(
         photo = ImageTk.PhotoImage(_enlarge(render(elapsed), scale), master=root)
         label.configure(image=photo)
         label.image = photo  # Tk keeps no reference of its own.
-        wait = 1 / fps
-        if seconds is not None:
-            wait = min(wait, seconds - elapsed)
-        root.after(max(1, round(wait * 1000)), tick)
+        now = clock() - start  # after the time it took to render and show
+        due = max(due + 1 / fps, now)  # a late frame is not made up
+        wake = due if seconds is None else min(due, seconds)
+        root.after(max(1, round((wake - now) * 1000)), tick)
 
     def interrupt(*_) -> None:
         nonlocal stop

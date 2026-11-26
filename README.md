@@ -15,7 +15,8 @@ From `led-matrix/host`:
   widget and icon). `--scale` (default 12), `--fps` (default 10) and
   `--seconds` (default: until you close it) change it.
 - `uv run python -m matrixd sim --out DIR`: writes the frames as numbered PNG
-  files instead (default: one full cycle).
+  files instead (default: one full cycle). Frames left in `DIR` by a longer
+  earlier run are deleted.
 - `uv run python -m matrixd send-test text "MESSAGE"`: shows the message on the
   panel, centred if it fits, otherwise scrolling. It runs for 10 s unless
   `--seconds` says otherwise.
