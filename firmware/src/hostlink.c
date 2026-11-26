@@ -3,8 +3,7 @@
 #define SECONDS_PER_DAY 86400
 
 void frame_watch_init(frame_watch_t *w) {
-    w->seen = false;
-    w->last_ms = 0;
+    *w = (frame_watch_t){0};
 }
 
 void frame_watch_frame(frame_watch_t *w, uint64_t now_ms) {
@@ -17,10 +16,7 @@ bool frame_watch_fallback(const frame_watch_t *w, uint64_t now_ms) {
 }
 
 void time_sync_init(time_sync_t *t) {
-    t->synced = false;
-    t->unix_seconds = 0;
-    t->offset_min = 0;
-    t->at_ms = 0;
+    *t = (time_sync_t){0};
 }
 
 void time_sync_set(time_sync_t *t, const uint8_t payload[PROTO_LEN_TIME_SYNC],

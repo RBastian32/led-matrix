@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs every led-matrix check: firmware host tests, firmware UF2 build,
-# a strict ARM compile of the fallback and font sources, host ruff + pytest,
+# a strict ARM compile of the 24 h fallback clock, host ruff + pytest,
 # and the OpenSCAD syntax check. Fails on the first error.
 set -euo pipefail
 
@@ -24,25 +24,18 @@ if [[ ! -s "$uf2" ]]; then
     exit 1
 fi
 
-echo "== [3/5] strict ARM compile of the SDK-free fallback and font sources"
-# The UF2 target builds these files in the default clock format only, so
-# compile them here with the warnings that firmware/CMakeLists.txt sets on the
-# firmware sources. Only fallback.c reads CLOCK_24H, so it is compiled in both
-# clock formats.
+echo "== [3/5] strict ARM compile of the 24 h fallback clock"
+# The UF2 build in step 2 compiles fallback.c and font5x7.c with the strict
+# warnings, in the default clock format only. Only fallback.c reads CLOCK_24H,
+# so compile it here in the other format with the same warnings.
 # Uses the ARM compiler that CMake selected for the UF2 build in step 2.
 arm_gcc="$(sed -n 's/^CMAKE_C_COMPILER:[A-Z]*=//p' firmware/build/CMakeCache.txt)"
 if [[ -z "$arm_gcc" ]]; then
     echo "no CMAKE_C_COMPILER in firmware/build/CMakeCache.txt" >&2
     exit 1
 fi
-arm_cc() {
-    "$arm_gcc" -mcpu=cortex-m33 -mthumb -std=c11 -Wall -Wextra -Werror \
-        -O2 -Ifirmware/src "$@" -o /dev/null
-}
-arm_cc -c firmware/src/font5x7.c
-for h24 in 0 1; do
-    arm_cc -DCLOCK_24H="$h24" -c firmware/src/fallback.c
-done
+"$arm_gcc" -mcpu=cortex-m33 -mthumb -std=c11 -Wall -Wextra -Werror -O2 \
+    -Ifirmware/src -DCLOCK_24H=1 -c firmware/src/fallback.c -o /dev/null
 
 echo "== [4/5] host: ruff + pytest"
 (cd host && uv run ruff format --check . && uv run ruff check . && uv run pytest -q)

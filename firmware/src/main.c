@@ -141,13 +141,14 @@ static void poll_usb(void) {
     }
 }
 
-static void draw_fallback(void) {
-    const uint64_t now = now_ms();
+static void draw_fallback(uint64_t now) {
+    const bool synced = clock_sync.synced;
+    // Only the never-synced screen shows the temperature.
     const fallback_state st = {
-        .synced = clock_sync.synced,
+        .synced = synced,
         .local_seconds_of_day =
-            clock_sync.synced ? time_sync_seconds_of_day(&clock_sync, now) : 0,
-        .temp_c = chip_temp_c(adc_raw_to_volts(adc_read())),
+            synced ? time_sync_seconds_of_day(&clock_sync, now) : 0,
+        .temp_c = synced ? 0 : chip_temp_c(adc_raw_to_volts(adc_read())),
         .now_ms = (uint32_t)now,
     };
     fallback_draw(hub75_back_buffer(), &st);
@@ -199,9 +200,9 @@ int main(void) {
     while (true) {
         watchdog_update();
         poll_usb();
-        if (frame_watch_fallback(&frames, now_ms()) &&
-            time_reached(next_redraw)) {
-            draw_fallback();
+        const uint64_t now = now_ms();
+        if (frame_watch_fallback(&frames, now) && time_reached(next_redraw)) {
+            draw_fallback(now);
             // Not every_ms: after a run of FRAMEs, a drift-free deadline
             // would be far in the past and redraw back to back to catch up.
             next_redraw = make_timeout_time_ms(FALLBACK_REDRAW_MS);
