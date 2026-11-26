@@ -183,12 +183,11 @@ def pytest_addoption(parser):
 def diff_image(actual, expected):
     """White where the images differ or only one has the pixel, else black."""
     size = tuple(map(max, actual.size, expected.size))
-    overlap = tuple(map(min, actual.size, expected.size))
-    common = [image.crop((0, 0, *overlap)) for image in (actual, expected)]
-    red, green, blue = ImageChops.difference(*common).split()
+    # difference() covers only the overlap, so the rest of the canvas stays white.
+    red, green, blue = ImageChops.difference(actual, expected).split()
     worst = ImageChops.lighter(ImageChops.lighter(red, green), blue)
     diff = Image.new("RGB", size, "white")
-    diff.paste(worst.point(lambda value: 255 if value else 0).convert("RGB"))
+    diff.paste(worst.point(lambda value: 255 if value else 0))
     return diff
 
 
