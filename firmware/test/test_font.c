@@ -1,6 +1,5 @@
 // Checks the fonts, text_width and draw_text in ../src/font5x7.c.
 #include <limits.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "../src/config.h"
@@ -128,30 +127,15 @@ static void test_draw_text_unknown_char_draws_nothing(void) {
     CHECK(lit_count(buf) == 0);
 }
 
-// Lit-pixel margins of the text drawn by draw_text_centred.
-static void ink_margins(const font_t *font, const char *str, int *left,
-                        int *right) {
+// draw_text_centred keeps every glyph pixel and centres the lit ones.
+static int ink_centred(const font_t *font, const char *str) {
     clear();
     draw_text_centred(buf, 0, font, str, WHITE);
-    *left = PANEL_W;
-    *right = PANEL_W;
-    for (int y = 0; y < PANEL_H; y++) {
-        for (int x = 0; x < PANEL_W; x++) {
-            if (buf[y][x] != BLACK) {
-                if (x < *left) *left = x;
-                if (PANEL_W - 1 - x < *right) *right = PANEL_W - 1 - x;
-            }
-        }
-    }
-}
-
-static int ink_centred(const font_t *font, const char *str) {
-    int left, right;
-    ink_margins(font, str, &left, &right);
-    const int ok = left < PANEL_W && abs(left - right) <= 1 &&
-                   lit_count(buf) == glyph_pixels(font, str);
+    const box_t b = lit_box(buf, 0, PANEL_H - 1);
+    const int ok = centred(b) && b.n == glyph_pixels(font, str);
     if (!ok) {
-        fprintf(stderr, "'%s' not centred: margins %d/%d\n", str, left, right);
+        fprintf(stderr, "'%s' not centred: margins %d/%d\n", str, b.left,
+                PANEL_W - 1 - b.right);
     }
     return ok;
 }

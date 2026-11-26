@@ -17,38 +17,9 @@
 #include "test_pixels.h"
 #include "test_runner.h"
 
-#define SYNCED_CLOCK_TOP 1
-
 #define HMS(h, m) ((int32_t)(h) * 3600 + (int32_t)(m) * 60)
 
 static rgb_t buf[PANEL_H][PANEL_W];
-
-// Bounding box of the lit pixels in rows y0..y1.
-typedef struct {
-    int left, right, top, bottom, n;
-} box_t;
-
-static box_t lit_box(int y0, int y1) {
-    box_t b = {PANEL_W, -1, PANEL_H, -1, 0};
-    for (int y = y0; y <= y1; y++) {
-        for (int x = 0; x < PANEL_W; x++) {
-            if (buf[y][x] == BLACK) {
-                continue;
-            }
-            b.n++;
-            if (x < b.left) b.left = x;
-            if (x > b.right) b.right = x;
-            if (y < b.top) b.top = y;
-            if (y > b.bottom) b.bottom = y;
-        }
-    }
-    return b;
-}
-
-// Equal left and right margins within 1 px.
-static int centred(box_t b) {
-    return b.n > 0 && abs(b.left - (PANEL_W - 1 - b.right)) <= 1;
-}
 
 // Every lit pixel in rows y0..y1 has colour c.
 static int all_colour(int y0, int y1, rgb_t c) {
@@ -79,7 +50,7 @@ static rgb_t first_lit(int y0, int y1) {
 // its lit pixel count.
 static int check_text(int y0, int y1, int top, const font_t *font,
                       const char *str, rgb_t colour) {
-    const box_t b = lit_box(y0, y1);
+    const box_t b = lit_box(buf, y0, y1);
     CHECK(b.top == top);
     CHECK(b.bottom == top + font->height - 1);
     CHECK(centred(b));
@@ -133,13 +104,19 @@ static void test_format_temp_clamps(void) {
     }
 }
 
-// SPEC §9 text-fit rule: drawn centred, the string keeps every glyph pixel.
+// SPEC §9 text-fit rule: drawn centred the way fallback_draw places it, the
+// string keeps every glyph pixel and its lit pixels are centred within 1 px.
 static void check_fits(const font_t *font, const char *str) {
-    const int w = text_width(font, str);
-    CHECK(w <= PANEL_W);
+    CHECK(text_width(font, str) <= PANEL_W);
     memset(buf, 0, sizeof buf);
-    draw_text(buf, (PANEL_W - w) / 2, 0, font, str, WHITE);
-    CHECK(lit_count(buf) == glyph_pixels(font, str));
+    draw_text_centred(buf, 0, font, str, WHITE);
+    const box_t b = lit_box(buf, 0, PANEL_H - 1);
+    CHECK(b.n == glyph_pixels(font, str));
+    if (!centred(b)) {
+        fprintf(stderr, "'%s' not centred: margins %d/%d\n", str, b.left,
+                PANEL_W - 1 - b.right);
+        CHECK(!"text centred");
+    }
 }
 
 static void test_widest_strings_fit(void) {
@@ -151,28 +128,14 @@ static void test_widest_strings_fit(void) {
     check_fits(&font_3x5, "NO HOST");
 }
 
-// Every minute of the day, in both formats: the clock fits and its lit pixels
-// are centred within 1 px, the way fallback_draw places it.
-static void check_clock_centred(const char *clock) {
-    CHECK(text_width(&font_5x7, clock) <= PANEL_W);
-    memset(buf, 0, sizeof buf);
-    draw_text_centred(buf, SYNCED_CLOCK_TOP, &font_5x7, clock, WHITE);
-    const box_t b = lit_box(0, PANEL_H - 1);
-    CHECK(b.n == glyph_pixels(&font_5x7, clock));
-    if (!centred(b)) {
-        fprintf(stderr, "'%s' not centred: margins %d/%d\n", clock, b.left,
-                PANEL_W - 1 - b.right);
-        CHECK(!"clock centred");
-    }
-}
-
+// Every minute of the day, in both formats.
 static void test_every_minute_centred(void) {
     char s[6];
     for (int32_t m = 0; m < 24 * 60; m++) {
         fallback_format_time(s, m * 60, false);
-        check_clock_centred(s);
+        check_fits(&font_5x7, s);
         fallback_format_time(s, m * 60, true);
-        check_clock_centred(s);
+        check_fits(&font_5x7, s);
     }
 }
 
