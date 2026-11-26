@@ -25,17 +25,17 @@ if [[ ! -s "$uf2" ]]; then
 fi
 
 echo "== [3/5] strict ARM compile of the SDK-free fallback and font sources"
-# The UF2 target does not build these files yet, so compile them here, in
-# both clock formats, with the warnings that the firmware sources use.
-arm_obj="$(mktemp -d)"
+# The UF2 target does not build these files yet, so compile them here with
+# the warnings that firmware/CMakeLists.txt sets on the firmware sources.
+# Only fallback.c reads CLOCK_24H, so it is compiled in both clock formats.
+arm_cc() {
+    arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -std=c11 -Wall -Wextra -Werror \
+        -O2 -Ifirmware/src "$@" -o /dev/null
+}
+arm_cc -c firmware/src/font5x7.c
 for h24 in 0 1; do
-    for src in fallback font5x7; do
-        arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -std=c11 -Wall -Wextra \
-            -Werror -O2 -DCLOCK_24H="$h24" -Ifirmware/src \
-            -c "firmware/src/$src.c" -o "$arm_obj/$src-$h24.o"
-    done
+    arm_cc -DCLOCK_24H="$h24" -c firmware/src/fallback.c
 done
-rm -rf "$arm_obj"
 
 echo "== [4/5] host: ruff + pytest"
 (cd host && uv run ruff format --check . && uv run ruff check . && uv run pytest -q)
