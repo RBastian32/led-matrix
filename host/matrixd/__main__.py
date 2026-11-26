@@ -12,10 +12,17 @@ from serial.tools import list_ports as serial_list_ports
 from matrixd import protocol
 from matrixd.animations import ANIMATIONS, Demo
 from matrixd.patterns import PATTERNS
+from matrixd.render.canvas import new_canvas, pixels
+from matrixd.render.fonts import NORMAL
+from matrixd.render.scroll import ScrollText
+from matrixd.showcase import Showcase
+from matrixd.sim import show_window, write_pngs
 from matrixd.transport import Transport, is_matrix, open_serial, usb_product
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.example.toml"
-DEFAULT_SECONDS = 10  # send-test run time; demo runs one full cycle instead
+# send-test run time; demo and showcase run one full cycle instead
+DEFAULT_SECONDS = 10
+TEXT_COLOUR = (255, 255, 255)
 
 
 def _positive_int(text: str) -> int:
@@ -47,17 +54,27 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--config", help="path to the config TOML")
 
     sim = sub.add_parser("sim", help="no hardware: render to a window or PNGs")
-    sim.add_argument("--scale", type=int, default=12, help="pixel scale")
-    sim.add_argument("--out", help="directory for a PNG sequence")
+    sim.add_argument("--scale", type=_positive_int, default=12, help="pixel scale")
+    sim.add_argument("--out", help="directory for a PNG sequence, instead of a window")
+    sim.add_argument(
+        "--fps", type=_positive_int, default=10, help="frames per second (default 10)"
+    )
+    sim.add_argument(
+        "--seconds",
+        type=_positive_float,
+        help="run time (default: until the window closes; with --out, one full cycle)",
+    )
 
     send_test = sub.add_parser("send-test", help="send a test pattern")
     send_test.add_argument(
         "pattern",
-        choices=[*PATTERNS, *ANIMATIONS, "demo", "text"],
-        help="pattern or animation; demo cycles the animations "
-        "('text' is not implemented yet)",
+        choices=[*PATTERNS, *ANIMATIONS, "demo", "showcase", "text"],
+        help="pattern or animation; demo cycles the animations, showcase the "
+        "fonts, widgets and icons; text shows MESSAGE, scrolling if it is long",
     )
-    send_test.add_argument("text", nargs="?", help="message for the text pattern")
+    send_test.add_argument(
+        "text", nargs="?", metavar="MESSAGE", help="message for the text pattern"
+    )
     send_test.add_argument(
         "--fps", type=_positive_int, default=10, help="frames per second (default 10)"
     )
@@ -65,7 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--seconds",
         type=_positive_float,
         help=f"run time (default {DEFAULT_SECONDS}; "
-        f"demo: one full cycle, {Demo.CYCLE_SECONDS})",
+        f"demo: one full cycle, {Demo.CYCLE_SECONDS}; showcase: one full cycle)",
     )
     send_test.add_argument(
         "--brightness", type=_percent, help="set the brightness, 0-100 percent"
@@ -75,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     ports = sub.add_parser("list-ports", help="list serial ports")
-    for command in (send_test, ports):
+    for command in (sim, send_test, ports):
         command.add_argument(
             "--config", default=DEFAULT_CONFIG, help="path to the config TOML"
         )
@@ -121,8 +138,24 @@ def list_ports_command(serial_port: str, list_ports) -> int:
     return 0
 
 
-def frame_source(name: str, width: int, height: int, seed: int | None):
+def frame_source(
+    name: str, width: int, height: int, seed: int | None, message: str | None = None
+):
     """A (frame number, seconds in) -> pixels function for the named pattern."""
+    if name == "text":
+        y = (height - NORMAL.height) // 2
+        marquee = ScrollText(message, NORMAL, TEXT_COLOUR, 0, y, width)
+
+        def text_frame(frame, elapsed):
+            canvas = new_canvas(width, height)
+            # The margin absorbs float error in a time summed from frame periods.
+            marquee.draw(canvas, elapsed + 1e-6)
+            return pixels(canvas)
+
+        return text_frame
+    if name == "showcase":
+        showcase = Showcase(width, height)
+        return lambda frame, elapsed: pixels(showcase.draw(elapsed))
     if name in PATTERNS:
         return lambda frame, elapsed: PATTERNS[name](width, height, frame)
     if name == "demo":
@@ -136,7 +169,7 @@ def send_test_command(
     args: argparse.Namespace, link: Transport, width: int, height: int, clock, sleep
 ) -> int:
     """Streams the pattern for args.seconds, then prints the summary."""
-    render = frame_source(args.pattern, width, height, args.seed)
+    render = frame_source(args.pattern, width, height, args.seed, args.text)
     period = 1 / args.fps
     start = next_tick = clock()
     end = next_tick + args.seconds
@@ -166,6 +199,14 @@ def send_test_command(
     return 0
 
 
+def sim_command(args: argparse.Namespace, width: int, height: int, clock) -> int:
+    showcase = Showcase(width, height)
+    if args.out is None:
+        return show_window(showcase.draw, args.scale, args.fps, args.seconds, clock)
+    seconds = args.seconds or showcase.cycle_seconds
+    return write_pngs(showcase.draw, args.out, args.scale, args.fps, seconds)
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -174,8 +215,11 @@ def main(
     list_ports=serial_list_ports.comports,
     open_port=open_serial,
 ) -> int:
-    args = build_parser().parse_args(argv)
-    if args.command in ("run", "sim") or getattr(args, "pattern", None) == "text":
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if getattr(args, "pattern", None) == "text" and not args.text:
+        parser.error("send-test text needs a message")
+    if args.command == "run":
         print(f"matrixd {args.command}: not implemented yet", file=sys.stderr)
         return 2
     try:
@@ -185,8 +229,14 @@ def main(
         return 2
     if args.command == "list-ports":
         return list_ports_command(serial_port, list_ports)
+    if args.command == "sim":
+        return sim_command(args, width, height, clock)
     if args.seconds is None:
-        args.seconds = Demo.CYCLE_SECONDS if args.pattern == "demo" else DEFAULT_SECONDS
+        cycles = {
+            "demo": Demo.CYCLE_SECONDS,
+            "showcase": Showcase(width, height).cycle_seconds,
+        }
+        args.seconds = cycles.get(args.pattern, DEFAULT_SECONDS)
     link = Transport(
         width,
         height,

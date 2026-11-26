@@ -18,9 +18,6 @@ def test_help_lists_all_subcommands(capsys):
     [
         ["run"],
         ["run", "--config", "x.toml"],
-        ["sim"],
-        ["sim", "--scale", "4", "--out", "frames"],
-        ["send-test", "text", "HELLO"],
     ],
 )
 def test_subcommand_is_not_implemented_yet(argv, capsys):

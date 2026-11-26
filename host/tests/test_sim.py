@@ -1,0 +1,177 @@
+"""matrixd sim: PNG output, and the window with a fake Tk."""
+
+import sys
+from types import ModuleType
+
+import PIL
+import pytest
+from matrixd.__main__ import main
+from matrixd.showcase import Showcase
+from PIL import Image
+
+
+def enlarged(elapsed, scale, width=32, height=16):
+    frame = Showcase(width, height).draw(elapsed)
+    return frame.resize((width * scale, height * scale), Image.Resampling.NEAREST)
+
+
+class TclError(Exception):
+    pass
+
+
+class FakeTk:
+    """Runs the after() callbacks on the fake clock; closes after `frames`."""
+
+    def __init__(self, clock, frames):
+        self.clock = clock
+        self.frames = frames
+        self.shown = []
+        self.pending = []
+        self.on_close = None
+        self.destroyed = False
+
+    def title(self, text):
+        pass
+
+    def resizable(self, width, height):
+        pass
+
+    def protocol(self, name, func):
+        assert name == "WM_DELETE_WINDOW"
+        self.on_close = func
+
+    def after(self, ms, func):
+        self.pending.append((ms, func))
+
+    def mainloop(self):
+        while not self.destroyed:
+            ms, func = self.pending.pop(0)
+            self.clock.sleep(ms / 1000)
+            if self.frames is not None and len(self.shown) >= self.frames:
+                self.on_close()
+            else:
+                func()
+
+    def destroy(self):
+        assert not self.destroyed
+        self.destroyed = True
+
+
+class FakeLabel:
+    def __init__(self, root, **options):
+        self.root = root
+
+    def pack(self):
+        pass
+
+    def configure(self, image):
+        self.root.shown.append(image.image)
+
+
+class FakePhotoImage:
+    def __init__(self, image, master):
+        self.image = image
+
+
+@pytest.fixture
+def fake_tk(monkeypatch, clock):
+    """Installs a fake tkinter and ImageTk; set .frames to close the window."""
+    tk = ModuleType("tkinter")
+    tk.TclError = TclError
+    tk.frames = None
+    tk.roots = []
+
+    def make_root():
+        tk.roots.append(FakeTk(clock, tk.frames))
+        return tk.roots[-1]
+
+    tk.Tk = make_root
+    tk.Label = FakeLabel
+    image_tk = ModuleType("PIL.ImageTk")
+    image_tk.PhotoImage = FakePhotoImage
+    monkeypatch.setitem(sys.modules, "tkinter", tk)
+    monkeypatch.setitem(sys.modules, "PIL.ImageTk", image_tk)
+    monkeypatch.setattr(PIL, "ImageTk", image_tk, raising=False)
+    return tk
+
+
+def test_out_writes_a_numbered_png_sequence(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "tkinter", None)  # no window is needed
+    out = tmp_path / "new" / "frames"
+    assert main(["sim", "--out", str(out), "--seconds", "2", "--fps", "5"]) == 0
+    names = sorted(p.name for p in out.iterdir())
+    assert names == [f"frame_{n:05d}.png" for n in range(10)]
+    for n, name in enumerate(names):
+        with Image.open(out / name) as image:
+            assert image.size == (32 * 12, 16 * 12)
+            assert image.tobytes() == enlarged(n / 5, 12).tobytes()
+
+
+def test_out_uses_the_scale_and_the_config_size(tmp_path):
+    config = tmp_path / "c.toml"
+    config.write_text("[panel]\nwidth = 8\nheight = 4\n")
+    out = tmp_path / "frames"
+    argv = ["sim", "--out", str(out), "--scale", "3", "--seconds", "0.1"]
+    assert main([*argv, "--config", str(config)]) == 0
+    [path] = out.iterdir()
+    with Image.open(path) as image:
+        assert image.size == (24, 12)
+
+
+def test_out_defaults_to_one_full_cycle_at_10_fps(tmp_path):
+    out = tmp_path / "frames"
+    assert main(["sim", "--out", str(out), "--scale", "1"]) == 0
+    assert len(list(out.iterdir())) == Showcase(32, 16).cycle_seconds * 10
+
+
+def test_out_that_cannot_be_written_is_an_error(tmp_path, capsys):
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    assert main(["sim", "--out", str(blocker)]) == 2
+    assert str(blocker) in capsys.readouterr().err
+
+
+def test_no_tk_suggests_out(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "tkinter", None)
+    assert main(["sim"]) == 1
+    assert "--out" in capsys.readouterr().err
+
+
+def test_no_display_suggests_out(fake_tk, capsys):
+    def no_display():
+        raise TclError("no display name")
+
+    fake_tk.Tk = no_display
+    assert main(["sim"]) == 1
+    err = capsys.readouterr().err
+    assert "no display name" in err and "--out" in err
+
+
+def test_closing_the_window_exits_cleanly(fake_tk, clock, capsys):
+    fake_tk.frames = 3
+    assert main(["sim", "--scale", "2"], clock=clock) == 0
+    [root] = fake_tk.roots
+    assert root.destroyed
+    assert [image.size for image in root.shown] == [(64, 32)] * 3
+    assert root.shown[0].tobytes() == enlarged(0, 2).tobytes()
+    assert capsys.readouterr().err == ""
+
+
+def test_seconds_closes_the_window(fake_tk, clock):
+    start = clock()
+    argv = ["sim", "--seconds", "1", "--fps", "4"]
+    assert main(argv, clock=clock) == 0
+    [root] = fake_tk.roots
+    assert root.destroyed
+    assert len(root.shown) == 4
+    assert clock() - start == pytest.approx(1, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [["--scale", "0"], ["--fps", "0"], ["--seconds", "0"], ["--seconds", "nan"]],
+)
+def test_out_of_range_options_are_rejected(option):
+    with pytest.raises(SystemExit) as exc:
+        main(["sim", *option])
+    assert exc.value.code == 2
