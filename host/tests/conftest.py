@@ -1,12 +1,14 @@
-"""Fakes for the serial link: an injected clock and a simulated board."""
+"""Fakes for the serial link, and the golden-image fixture."""
 
 import struct
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from matrixd import protocol
 from matrixd.__main__ import main
 from matrixd.transport import READ_TIMEOUT_S, WRITE_TIMEOUT_S
+from PIL import Image, ImageChops
 
 HOST_LENS = {
     protocol.TYPE_HELLO,
@@ -165,3 +167,68 @@ def run(board, clock):
 @pytest.fixture
 def make_port_info():
     return port_info
+
+
+GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--update-golden",
+        action="store_true",
+        help="rewrite the golden PNGs instead of comparing with them",
+    )
+
+
+def diff_image(actual, expected):
+    """White where the two images differ, black where they match."""
+    size = tuple(map(max, actual.size, expected.size))
+    padded = []
+    for image in (actual, expected):
+        canvas = Image.new("RGB", size)
+        canvas.paste(image)
+        padded.append(canvas)
+    red, green, blue = ImageChops.difference(*padded).split()
+    worst = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    return worst.point(lambda value: 255 if value else 0).convert("RGB")
+
+
+@pytest.fixture
+def golden(request, tmp_path):
+    """golden(image, name) compares image with golden/<name>.png.
+
+    A mismatch or a missing golden fails, and leaves the images to look at in
+    tmp_path. --update-golden writes the golden instead.
+    """
+
+    def check(image, name):
+        path = GOLDEN_DIR / f"{name}.png"
+        if request.config.getoption("--update-golden"):
+            path.parent.mkdir(exist_ok=True)
+            image.save(path)
+            return
+        actual = tmp_path / f"{name}.actual.png"
+        if not path.exists():
+            image.save(actual)
+            pytest.fail(
+                f"missing golden {path}\nactual: {actual}\n"
+                "write it with: pytest --update-golden",
+                pytrace=False,
+            )
+        with Image.open(path) as stored:
+            expected = stored.convert("RGB")
+        if (image.mode, image.size, image.tobytes()) == (
+            expected.mode,
+            expected.size,
+            expected.tobytes(),
+        ):
+            return
+        diff = tmp_path / f"{name}.diff.png"
+        image.save(actual)
+        diff_image(image.convert("RGB"), expected).save(diff)
+        pytest.fail(
+            f"image differs from golden {path}\nactual: {actual}\ndiff: {diff}",
+            pytrace=False,
+        )
+
+    return check
