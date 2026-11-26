@@ -54,16 +54,24 @@ builds picotool, unless an installed picotool 2.x is found.
 The firmware prints a boot banner (`matrix_fw <major>.<minor>`) on its USB
 serial port.
 
-## M1: test patterns
+## M2: USB host link
 
 Core1 refreshes the panel from PIO (`src/hub75.c`, `src/hub75.pio`, based on
-the pico-examples `pio/hub75` example). Core0 loops the test patterns: solid
-red, green, blue and white for 1 s each, a black-to-white gradient for 2 s,
-eight colour bars (white, yellow, cyan, green, magenta, red, blue, black) for
-3 s, a checkerboard and its inverse for 1 s each, a white letter F with a red
-pixel at top-left for 4 s, then a white dot that steps along every pixel, row
-by row from the top-left, at 10 ms per step. Every 5 s it prints
-`refresh_hz=<n>` on the USB serial port.
+the pico-examples `pio/hub75` example). The board shows up as a USB serial
+port with the product name `matrix_fw` (Raspberry Pi VID 0x2E8A), so the host
+can tell it from the Debug Probe.
+
+On boot, core0 runs a 1 s self-test (solid red, green, blue, white, then a
+gradient, 200 ms each) and then shows the fallback screen. It reads the
+protocol of SPEC §4.4 from the USB serial port: HELLO gets an INFO reply,
+PING gets PONG, FRAME is shown at once, BRIGHTNESS sets the brightness (capped
+at `MAX_BRIGHTNESS`), and TIME_SYNC sets the fallback clock. A bad packet gets
+a NAK. When no FRAME has arrived for 5 s, the fallback screen comes back.
+
+The same port carries debug text: every 5 s the banner and `refresh_hz=<n>`,
+plus `watchdog reboot` after a watchdog reset. The host ignores anything that
+is not a valid packet. The hardware watchdog reboots the board when core0
+hangs for 1 s.
 
 ## Host tests
 

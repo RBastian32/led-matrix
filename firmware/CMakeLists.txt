@@ -24,20 +24,29 @@ set(MATRIX_FW_SOURCES
     src/brightness.c
     src/frame.c
     src/gamma.c
-    src/patterns.c)
+    src/patterns.c
+    src/crc16.c
+    src/protocol.c
+    src/hostlink.c
+    src/fallback.c
+    src/font5x7.c)
 add_executable(matrix_fw ${MATRIX_FW_SOURCES})
 pico_generate_pio_header(matrix_fw ${CMAKE_CURRENT_LIST_DIR}/src/hub75.pio)
 # SDK sources compile into this target too, so set the strict warnings on our
 # source files only.
 set_source_files_properties(${MATRIX_FW_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
-target_link_libraries(matrix_fw pico_stdlib pico_multicore hardware_pio)
+target_link_libraries(matrix_fw pico_stdlib pico_multicore hardware_pio
+    hardware_adc hardware_watchdog)
 
 pico_enable_stdio_usb(matrix_fw 1)
 # Drop USB output at once when the host does not drain it, instead of blocking
-# up to the SDK default of 500 ms: a blocked printf would hold the pattern loop,
-# for example the moving dot's 10 ms steps.
+# up to the SDK default of 500 ms: a blocked printf would hold the core0 loop,
+# which reads USB, shows FRAMEs and feeds the 1 s watchdog.
 target_compile_definitions(matrix_fw PRIVATE PICO_STDIO_USB_STDOUT_TIMEOUT_US=0)
+# Our own USB product name, so matrixd can tell the board from the Debug Probe,
+# which shares the Raspberry Pi VID 0x2E8A.
+target_compile_definitions(matrix_fw PRIVATE USBD_PRODUCT="matrix_fw")
 pico_enable_stdio_uart(matrix_fw 0)
 
 pico_add_extra_outputs(matrix_fw)

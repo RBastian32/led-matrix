@@ -25,9 +25,10 @@ if [[ ! -s "$uf2" ]]; then
 fi
 
 echo "== [3/5] strict ARM compile of the SDK-free fallback and font sources"
-# The UF2 target does not build these files yet, so compile them here with
-# the warnings that firmware/CMakeLists.txt sets on the firmware sources.
-# Only fallback.c reads CLOCK_24H, so it is compiled in both clock formats.
+# The UF2 target builds these files in the default clock format only, so
+# compile them here with the warnings that firmware/CMakeLists.txt sets on the
+# firmware sources. Only fallback.c reads CLOCK_24H, so it is compiled in both
+# clock formats.
 # Uses the ARM compiler that CMake selected for the UF2 build in step 2.
 arm_gcc="$(sed -n 's/^CMAKE_C_COMPILER:[A-Z]*=//p' firmware/build/CMakeCache.txt)"
 if [[ -z "$arm_gcc" ]]; then

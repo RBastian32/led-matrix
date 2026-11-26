@@ -43,6 +43,13 @@
 #define CLOCK_24H 0
 #endif
 
+// Show the fallback screen when no FRAME has arrived for this long (SPEC §4.6).
+#define FALLBACK_TIMEOUT_MS 5000u
+
+// ADC reference voltage and resolution, for the on-die temperature sensor.
+#define ADC_VREF 3.3f
+#define ADC_BITS 12
+
 // Gamma exponent for the 256-entry correction LUT (SPEC §4.2).
 #define GAMMA 2.2
 
