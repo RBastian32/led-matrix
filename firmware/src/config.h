@@ -45,9 +45,10 @@
 // Each slot is lit for its brightness share and dark for the rest.
 #define HUB75_BCM_BASE_CYCLES 100u
 
-// PIO clock divider for the HUB75 programs. 2.0 is a conservative start;
-// raise it if the panel shows sparkles or shifted columns (SPEC §3.4).
-#define HUB75_CLK_DIV 2.0f
+// PIO clock divider for the HUB75 programs. 3.0 removes the green ghost on
+// the Adafruit #420 driven at 3.3 V without a level shifter (tested
+// 2026-11-26, 233 Hz); 2.0 ghosts; 4.0 would drop below 200 Hz (SPEC §3.4).
+#define HUB75_CLK_DIV 3.0f
 
 // Panel quirk flags (0 or 1).
 #define SWAP_RG 0
