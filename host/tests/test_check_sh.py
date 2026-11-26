@@ -9,22 +9,31 @@ import pytest
 
 CHECK_SH = Path(__file__).parents[2] / "check.sh"
 
-# Configure writes the cache of a build dir set up for $STUB_BOARD, and build
-# writes the UF2. The cache names no compiler, so check.sh stops after step 2.
+# Like cmake, configure takes the board from -DPICO_BOARD, else from the existing
+# cache, else from the default in CMakeLists.txt. Build writes the UF2. The cache
+# names no compiler, so check.sh stops after step 2.
 STUB_CMAKE = """#!/bin/sh
 if [ "$1" = --build ]; then
     echo uf2 > "$2/matrix_fw.uf2"
-else
-    echo "PICO_BOARD:STRING=$STUB_BOARD" > firmware/build/CMakeCache.txt
+    exit
 fi
+cache=firmware/build/CMakeCache.txt
+board=$(sed -n 's/^PICO_BOARD:STRING=//p' "$cache" 2>/dev/null)
+for arg in "$@"; do
+    case $arg in -DPICO_BOARD=*) board=${arg#*=} ;; esac
+done
+mkdir -p firmware/build
+echo "PICO_BOARD:STRING=${board:-school_rp2350b}" > "$cache"
 """
 
 
-def run_check(tmp_path, cached_board, env_board=None):
+def run_check(tmp_path, cached_board=None, env_board=None):
     shutil.copy(CHECK_SH, tmp_path / "check.sh")
     build = tmp_path / "firmware" / "build"
     build.mkdir(parents=True)
     (build / "matrix_fw.uf2").write_text("stale")
+    if cached_board is not None:
+        (build / "CMakeCache.txt").write_text(f"PICO_BOARD:STRING={cached_board}\n")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for name, script in [("make", "#!/bin/sh\n"), ("cmake", STUB_CMAKE)]:
@@ -32,7 +41,6 @@ def run_check(tmp_path, cached_board, env_board=None):
         (bin_dir / name).chmod(0o755)
     env = {key: value for key, value in os.environ.items() if key != "PICO_BOARD"}
     env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
-    env["STUB_BOARD"] = cached_board
     if env_board is not None:
         env["PICO_BOARD"] = env_board
     result = subprocess.run(
@@ -70,5 +78,21 @@ def test_wrong_board_fails_and_leaves_no_uf2(
 def test_expected_board_is_built(tmp_path, cached_board, env_board):
     result, build = run_check(tmp_path, cached_board, env_board)
 
+    assert (build / "matrix_fw.uf2").read_text() == "uf2\n"
+    assert "delete firmware/build" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("env_board", "expected_board"),
+    [(None, "school_rp2350b"), ("pico2", "pico2")],
+)
+def test_fresh_build_dir_is_configured_for_expected_board(
+    tmp_path, env_board, expected_board
+):
+    result, build = run_check(tmp_path, env_board=env_board)
+
+    assert (build / "CMakeCache.txt").read_text() == (
+        f"PICO_BOARD:STRING={expected_board}\n"
+    )
     assert (build / "matrix_fw.uf2").read_text() == "uf2\n"
     assert "delete firmware/build" not in result.stderr
