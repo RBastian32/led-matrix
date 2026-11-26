@@ -161,19 +161,27 @@ void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
     hostlink_line_state(&usb_session, flush_rx, NULL);
 }
 
-// Reads up to `max` bytes from the USB RX FIFO into `buf` and records the
-// session they belong to. tud_task, which runs tud_cdc_line_state_cb, runs
-// in an IRQ on core0, so with interrupts off it cannot change the session
-// between the sample and the read. Returns the bytes read; sets `*waiting`
-// when bytes are left in the FIFO.
-static size_t usb_read(uint8_t *buf, size_t max, bool *waiting) {
+// Records the USB session and whether the host has the port open. tud_task,
+// which runs tud_cdc_line_state_cb, runs only in an IRQ on core0 (core1 never
+// touches USB), so with interrupts off the session cannot change between this
+// sample and a read in the same critical section.
+static void sample_session(void) {
+    hostlink_set_session(&link, usb_session, tud_cdc_connected());
+}
+
+static void follow_session(void) {
     const uint32_t irq = save_and_disable_interrupts();
-    const uint32_t session = usb_session;
-    const bool connected = tud_cdc_connected();
-    const size_t n = max > 0 ? tud_cdc_read(buf, (uint32_t)max) : 0;
-    *waiting = tud_cdc_available() > 0;
+    sample_session();
     restore_interrupts(irq);
-    hostlink_set_session(&link, session, connected);
+}
+
+// Reads up to `max` bytes from the USB RX FIFO into `buf`, after the link
+// follows the session they belong to. Returns the bytes read.
+static size_t usb_read(uint8_t *buf, size_t max) {
+    const uint32_t irq = save_and_disable_interrupts();
+    sample_session();
+    const size_t n = tud_cdc_read(buf, (uint32_t)max);
+    restore_interrupts(irq);
     return n;
 }
 
@@ -182,13 +190,17 @@ static size_t usb_read(uint8_t *buf, size_t max, bool *waiting) {
 static void poll_usb(void) {
     uint8_t chunk[USB_RX_CHUNK];
     const size_t budget = hostlink_rx_budget(&link);
-    bool waiting;
+    if (budget == 0) {
+        follow_session();
+        if (tud_cdc_available() > 0) {
+            hostlink_rx_held(&link, now_ms());
+        }
+        return;
+    }
     const size_t n =
-        usb_read(chunk, budget < sizeof chunk ? budget : sizeof chunk, &waiting);
+        usb_read(chunk, budget < sizeof chunk ? budget : sizeof chunk);
     if (n > 0) {
         hostlink_feed(&link, chunk, n, now_ms(), handle_packet, NULL);
-    } else if (waiting) {
-        hostlink_rx_held(&link, now_ms());
     }
 }
 
@@ -280,9 +292,9 @@ int main(void) {
     const uint64_t boot_ms = now_ms();
     while (true) {
         watchdog_update();
-        bool waiting;
-        usb_read(NULL, 0, &waiting);  // Follows the session during the self-test.
-        if (!run_self_test(boot_ms)) {
+        if (run_self_test(boot_ms)) {
+            follow_session();  // poll_usb follows it once the self-test is over.
+        } else {
             run_host();
         }
         print_banner();

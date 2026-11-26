@@ -419,16 +419,31 @@ static void test_bad_header_burst_gets_every_nak(void) {
     CHECK(count_packets(out, sent, PROTO_TYPE_NAK) == BURST);
 }
 
+// Fills the queue, so that the budget is 0 and USB bytes are held.
+static void fill_queue(void) {
+    while (link.tx.count < TXQ_ITEMS) {
+        CHECK(txq_push(&link.tx, (const uint8_t *)"x", 1));
+    }
+    CHECK(hostlink_rx_budget(&link) == 0);
+}
+
+// Feeds the header of a FRAME at 1000 ms, so the parser waits for its
+// payload; returns the whole encoded FRAME.
+static const uint8_t *feed_stale_frame_header(packet_log_t *log) {
+    static uint8_t frame[PROTO_MAX_PACKET];
+    static const uint8_t pixels[PROTO_LEN_FRAME];
+    proto_encode(PROTO_TYPE_FRAME, pixels, PROTO_LEN_FRAME, frame);
+    hostlink_feed(&link, frame, PROTO_HEADER_LEN, 1000, on_packet, log);
+    return frame;
+}
+
 static void test_rx_budget_follows_queue_room(void) {
     hostlink_init(&link);
     CHECK(hostlink_rx_budget(&link) == TXQ_ITEMS * PROTO_HEADER_LEN);
     CHECK(hostlink_send(&link, PROTO_TYPE_PONG, NULL, 0));
     CHECK(hostlink_rx_budget(&link) == (TXQ_ITEMS - 1) * PROTO_HEADER_LEN);
-    while (link.tx.count < TXQ_ITEMS) {
-        CHECK(txq_push(&link.tx, (const uint8_t *)"x", 1));
-    }
     // A full queue: nothing is read, the bytes wait in the USB FIFO.
-    CHECK(hostlink_rx_budget(&link) == 0);
+    fill_queue();
     CHECK(!hostlink_send(&link, PROTO_TYPE_PONG, NULL, 0));
 }
 
@@ -436,10 +451,7 @@ static void test_rx_budget_follows_queue_room(void) {
 // returns the packets the HELLO produced.
 static int hello_after_stale_header(uint64_t gap_ms) {
     packet_log_t log = connected_link();
-    static uint8_t frame[PROTO_MAX_PACKET];
-    static const uint8_t pixels[PROTO_LEN_FRAME];
-    proto_encode(PROTO_TYPE_FRAME, pixels, PROTO_LEN_FRAME, frame);
-    hostlink_feed(&link, frame, PROTO_HEADER_LEN, 1000, on_packet, &log);
+    feed_stale_frame_header(&log);
     uint8_t hello[PROTO_HEADER_LEN + PROTO_CRC_LEN];
     proto_encode(PROTO_TYPE_HELLO, NULL, 0, hello);
     hostlink_feed(&link, hello, sizeof hello, 1000 + gap_ms, on_packet, &log);
@@ -482,20 +494,9 @@ static void test_held_reads_do_not_time_out(void) {
     CHECK(log.packets == 1 && log.last_type == PROTO_TYPE_PING);
 }
 
-// Fills the queue, so that the budget is 0 and USB bytes are held.
-static void fill_queue(void) {
-    while (link.tx.count < TXQ_ITEMS) {
-        CHECK(txq_push(&link.tx, (const uint8_t *)"x", 1));
-    }
-    CHECK(hostlink_rx_budget(&link) == 0);
-}
-
 static void test_held_input_after_expiry_resets_parser(void) {
     packet_log_t log = connected_link();
-    static uint8_t frame[PROTO_MAX_PACKET];
-    static const uint8_t pixels[PROTO_LEN_FRAME];
-    proto_encode(PROTO_TYPE_FRAME, pixels, PROTO_LEN_FRAME, frame);
-    hostlink_feed(&link, frame, PROTO_HEADER_LEN, 1000, on_packet, &log);
+    feed_stale_frame_header(&log);
     // The host went quiet past the timeout; then a HELLO arrives while the
     // queue is full, so the device holds it.
     fill_queue();
@@ -535,10 +536,7 @@ static void test_reconnect_drops_stale_fifo_bytes(void) {
     // The old session sent a FRAME header and part of its payload. The
     // device read the header; the rest is still in the FIFO when the host
     // closes and reopens the port.
-    static uint8_t frame[PROTO_MAX_PACKET];
-    static const uint8_t pixels[PROTO_LEN_FRAME];
-    proto_encode(PROTO_TYPE_FRAME, pixels, PROTO_LEN_FRAME, frame);
-    hostlink_feed(&link, frame, PROTO_HEADER_LEN, 1000, on_packet, &log);
+    const uint8_t *frame = feed_stale_frame_header(&log);
     fifo_put(&fifo, frame + PROTO_HEADER_LEN, 20);
     hostlink_line_state(&session, fifo_flush, &fifo);  // close
     hostlink_line_state(&session, fifo_flush, &fifo);  // open

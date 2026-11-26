@@ -116,6 +116,8 @@ void hostlink_line_state(volatile uint32_t *session, void (*flush_rx)(void *),
 }
 
 void hostlink_set_session(hostlink_t *l, uint32_t session, bool connected) {
+    // `connected` also covers a USB reset or unmount, which ends the session
+    // without a line state change.
     if (session != l->session || connected != l->connected) {
         session_reset(l, session, connected);
     }
@@ -143,18 +145,12 @@ void hostlink_reply(hostlink_t *l, const proto_parser_t *p,
     }
 }
 
-// Notes input seen at `now_ms`. After a gap of PROTO_INTERBYTE_TIMEOUT_MS
-// since the last input, drops any partial packet first; resetting a parser
-// that is hunting for the magic changes nothing.
-static void note_rx(hostlink_t *l, uint64_t now_ms) {
+void hostlink_rx_held(hostlink_t *l, uint64_t now_ms) {
+    // Resetting a parser that is hunting for the magic changes nothing.
     if (now_ms - l->last_rx_ms >= PROTO_INTERBYTE_TIMEOUT_MS) {
         proto_init(&l->parser);
     }
     l->last_rx_ms = now_ms;
-}
-
-void hostlink_rx_held(hostlink_t *l, uint64_t now_ms) {
-    note_rx(l, now_ms);
 }
 
 void hostlink_feed(hostlink_t *l, const uint8_t *data, size_t n,
@@ -162,7 +158,7 @@ void hostlink_feed(hostlink_t *l, const uint8_t *data, size_t n,
     if (n == 0) {
         return;
     }
-    note_rx(l, now_ms);
+    hostlink_rx_held(l, now_ms);  // Input seen: the same timeout rule.
     for (size_t i = 0; i < n; i++) {
         switch (proto_feed(&l->parser, data[i])) {
             case PROTO_EVENT_PACKET:
