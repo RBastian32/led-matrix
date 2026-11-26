@@ -48,7 +48,7 @@ FRAME_LEN = p.frame_len(PANEL_W, PANEL_H)
 
 @pytest.fixture
 def decoder() -> p.Decoder:
-    return p.Decoder(frame_len=FRAME_LEN)
+    return p.Decoder()
 
 
 def test_constants_match_protocol_h():
@@ -69,8 +69,12 @@ def test_constants_match_protocol_h():
     for name, value in defines.items():
         assert getattr(p, name.removeprefix("PROTO_")) == value, name
     macros = c_macros("config.h", "protocol.h")
-    for name in ["PROTO_LEN_FRAME", "PROTO_MAX_PAYLOAD"]:
-        assert c_expr(name, macros) == FRAME_LEN, name
+    assert c_expr("PROTO_MAX_PAYLOAD", macros) == FRAME_LEN
+    lens = [k for k in c_macros("protocol.h") if k.startswith("PROTO_LEN_")]
+    assert sorted(lens) == sorted(f"PROTO_LEN_{t}" for t in types)
+    for name in lens:
+        expected = FRAME_LEN if name == "PROTO_LEN_FRAME" else getattr(p, name[6:])
+        assert c_expr(name, macros) == expected, name
 
 
 def test_crc_check_value():
@@ -103,16 +107,25 @@ def device_packets() -> list[tuple[int, bytes]]:
     ]
 
 
-@pytest.mark.parametrize("packet", host_packets() + device_packets())
-def test_each_type_round_trips(decoder, packet):
+@pytest.mark.parametrize("packet", device_packets())
+def test_each_device_type_round_trips(decoder, packet):
     assert decoder.feed(p.encode(*packet)) == [packet]
+
+
+@pytest.mark.parametrize("packet", host_packets())
+def test_host_types_are_skipped(decoder, packet):
+    """The host decoder accepts only device -> host types."""
+    data = p.encode(*packet) + p.encode(p.TYPE_PONG, b"")
+    assert decoder.feed(data) == [(p.TYPE_PONG, b"")]
 
 
 def test_max_length_frame(decoder):
     payload = bytes(range(256)) * (FRAME_LEN // 256) + bytes(FRAME_LEN % 256)
     data = p.encode(p.TYPE_FRAME, payload)
     assert len(data) == p.HEADER_LEN + FRAME_LEN + p.CRC_LEN
-    assert decoder.feed(data) == [(p.TYPE_FRAME, payload)]
+    assert data[2:5] == bytes([p.TYPE_FRAME]) + struct.pack("<H", FRAME_LEN)
+    assert data[5:-2] == payload
+    assert data[-2:] == struct.pack("<H", p.crc16(data[2:-2]))
 
 
 def test_bad_crc_is_skipped_then_next_packet(decoder):
@@ -120,6 +133,16 @@ def test_bad_crc_is_skipped_then_next_packet(decoder):
     bad[-1] ^= 0x01
     good = p.encode(p.TYPE_NAK, bytes([p.NAK_BAD_CRC]))
     assert decoder.feed(bytes(bad) + good) == [(p.TYPE_NAK, bytes([p.NAK_BAD_CRC]))]
+
+
+def test_bad_crc_info_hiding_frame_header_then_pong(decoder):
+    """A fake FRAME header inside a corrupt payload must not hide the PONG."""
+    fake = bytes([p.MAGIC0, p.MAGIC1, p.TYPE_FRAME]) + struct.pack("<H", FRAME_LEN)
+    bad = bytearray(p.encode(p.TYPE_INFO, fake + bytes(p.LEN_INFO - len(fake))))
+    bad[-1] ^= 0x01
+    assert decoder.feed(bytes(bad) + p.encode(p.TYPE_PONG, b"")) == [
+        (p.TYPE_PONG, b"")
+    ]
 
 
 def test_one_byte_at_a_time(decoder):

@@ -61,24 +61,17 @@ def encode(type_: int, payload: bytes = b"") -> bytes:
 
 
 class Decoder:
-    """Finds packets in a byte stream; bytes outside packets are skipped.
+    """Finds device -> host packets in a byte stream; other bytes are skipped.
 
-    A header with an unknown type, or the wrong length for its type, is dropped
-    at once, without waiting for its body; a packet with a bad CRC is dropped.
-    Either way decoding resumes after its magic. The host never NAKs.
+    Only INFO, PONG and NAK with their exact lengths are accepted. Any other
+    header, including a host -> device type, is dropped at once, without
+    waiting for its body; a packet with a bad CRC is dropped. Either way
+    decoding resumes after its magic. The host never NAKs.
     """
 
-    def __init__(self, frame_len: int) -> None:
-        self._lens = {
-            TYPE_HELLO: LEN_HELLO,
-            TYPE_FRAME: frame_len,
-            TYPE_BRIGHTNESS: LEN_BRIGHTNESS,
-            TYPE_TIME_SYNC: LEN_TIME_SYNC,
-            TYPE_PING: LEN_PING,
-            TYPE_INFO: LEN_INFO,
-            TYPE_PONG: LEN_PONG,
-            TYPE_NAK: LEN_NAK,
-        }
+    _LENS = {TYPE_INFO: LEN_INFO, TYPE_PONG: LEN_PONG, TYPE_NAK: LEN_NAK}
+
+    def __init__(self) -> None:
         self._buf = bytearray()
 
     def feed(self, data: bytes) -> list[Packet]:
@@ -96,7 +89,7 @@ class Decoder:
             if len(buf) < HEADER_LEN:
                 return packets
             type_, length = struct.unpack_from("<BH", buf, 2)
-            if self._lens.get(type_) != length:
+            if self._LENS.get(type_) != length:
                 del buf[:2]
                 continue
             end = HEADER_LEN + length + CRC_LEN
