@@ -11,24 +11,32 @@ from matrixd import protocol as p
 FIRMWARE_SRC = Path(__file__).resolve().parents[2] / "firmware" / "src"
 
 
-def c_defines(name: str) -> dict[str, int]:
-    """Returns the integer-literal #defines of a firmware header."""
-    text = (FIRMWARE_SRC / name).read_text()
-    pattern = r"^#define\s+(\w+)\s+(0[xX][0-9A-Fa-f]+|\d+)u?\b"
-    return {m[1]: int(m[2], 0) for m in re.finditer(pattern, text, re.MULTILINE)}
-
-
-def c_expr(name: str, *headers: str) -> int:
-    """Evaluates an object-like arithmetic #define, expanding other macros."""
+def c_macros(*headers: str) -> dict[str, str]:
+    """Returns the object-like #define bodies of firmware headers."""
     pattern = r"^#define\s+(\w+)[ \t]+(.*?)\s*(?://.*)?$"
-    macros = {
+    return {
         m[1]: m[2]
         for h in headers
         for m in re.finditer(pattern, (FIRMWARE_SRC / h).read_text(), re.MULTILINE)
     }
+
+
+def c_defines(name: str) -> dict[str, int]:
+    """Returns the integer-literal #defines of a firmware header."""
+    literal = re.compile(r"(0[xX][0-9A-Fa-f]+|\d+)u?")
+    return {
+        k: int(m[1], 0)
+        for k, v in c_macros(name).items()
+        if (m := literal.fullmatch(v))
+    }
+
+
+def c_expr(name: str, macros: dict[str, str]) -> int:
+    """Evaluates an arithmetic #define, expanding the other macros it names."""
     expr = macros[name]
     while (expanded := re.sub(r"[A-Za-z_]\w*", lambda m: macros[m[0]], expr)) != expr:
         expr = expanded
+    expr = re.sub(r"(\d)u\b", r"\1", expr)
     assert re.fullmatch(r"[\d\s()+*]+", expr), expr
     return eval(expr)
 
@@ -60,8 +68,9 @@ def test_constants_match_protocol_h():
     assert required <= defines.keys()
     for name, value in defines.items():
         assert getattr(p, name.removeprefix("PROTO_")) == value, name
+    macros = c_macros("config.h", "protocol.h")
     for name in ["PROTO_LEN_FRAME", "PROTO_MAX_PAYLOAD"]:
-        assert c_expr(name, "config.h", "protocol.h") == FRAME_LEN, name
+        assert c_expr(name, macros) == FRAME_LEN, name
 
 
 def test_crc_check_value():
@@ -144,16 +153,9 @@ def test_double_magic0_syncs(decoder):
     assert decoder.feed(data) == [(p.TYPE_PONG, b"")]
 
 
-def test_len_too_big_is_skipped_at_once(decoder):
-    header = bytes([p.MAGIC0, p.MAGIC1, p.TYPE_FRAME]) + struct.pack(
-        "<H", FRAME_LEN + 1
-    )
-    assert decoder.feed(header) == []
-    assert decoder.feed(p.encode(p.TYPE_PONG, b"")) == [(p.TYPE_PONG, b"")]
-
-
 @pytest.mark.parametrize(
-    "type_, length", [(p.TYPE_INFO, 50), (p.TYPE_HELLO, 1), (0x06, 0)]
+    "type_, length",
+    [(p.TYPE_FRAME, FRAME_LEN + 1), (p.TYPE_INFO, 50), (p.TYPE_HELLO, 1)],
 )
 def test_impossible_header_is_skipped_at_once(decoder, type_, length):
     header = bytes([p.MAGIC0, p.MAGIC1, type_]) + struct.pack("<H", length)

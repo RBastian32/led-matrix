@@ -63,10 +63,9 @@ def encode(type_: int, payload: bytes = b"") -> bytes:
 class Decoder:
     """Finds packets in a byte stream; bytes outside packets are skipped.
 
-    A packet with a bad CRC, an unknown type or the wrong length for its type
-    is dropped, and decoding resumes after its magic. A header whose type and
-    length cannot form a packet is dropped at once, without waiting for its
-    body. The host never NAKs.
+    A header with an unknown type, or the wrong length for its type, is dropped
+    at once, without waiting for its body; a packet with a bad CRC is dropped.
+    Either way decoding resumes after its magic. The host never NAKs.
     """
 
     def __init__(self, frame_len: int) -> None:
