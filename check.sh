@@ -18,6 +18,13 @@ echo "== [2/5] firmware UF2 build"
 uf2=firmware/build/matrix_fw.uf2
 rm -f "$uf2"
 cmake -S firmware -B firmware/build -G Ninja -DPICO_NO_UF2=OFF -DPICO_NO_PICOTOOL=OFF
+# A build dir keeps the PICO_BOARD it was first configured with.
+board="$(sed -n 's/^PICO_BOARD:[A-Z]*=//p' firmware/build/CMakeCache.txt)"
+expected_board="${PICO_BOARD:-school_rp2350b}"
+if [[ "$board" != "$expected_board" ]]; then
+    echo "firmware/build is configured for PICO_BOARD=$board, expected $expected_board: delete firmware/build and run again" >&2
+    exit 1
+fi
 cmake --build firmware/build
 if [[ ! -s "$uf2" ]]; then
     echo "firmware build produced no UF2 at $uf2" >&2
