@@ -126,41 +126,45 @@ static void test_moving_dot(void) {
 
 static void test_sequence(void) {
     // Solid red, green, blue, white 1 s each; gradient 2 s; colour bars 3 s;
-    // checkerboard and its inverse 1 s each; F 4 s; moving dot 10 ms per
+    // checkerboard then its inverse 1 s each; F 4 s; moving dot 10 ms per
     // step over every pixel.
-    const rgb_t solids[] = {RED, RGB(0, 255, 0), RGB(0, 0, 255), WHITE};
-    CHECK(pattern_count() == 10);
-    for (int i = 0; i < 4; i++) {
-        CHECK(pattern_steps(i) == 1);
-        CHECK(pattern_step_ms(i) == 1000);
-        pattern_draw(i, 0, fb);
-        CHECK(fb[0][0] == solids[i]);
-        CHECK(fb[PANEL_H - 1][PANEL_W - 1] == solids[i]);
-    }
     const struct {
+        int steps;
         uint32_t ms;
-        rgb_t at_0_0;
-        rgb_t at_0_last;
-    } single[] = {
-        {2000, BLACK, WHITE},  // gradient
-        {3000, WHITE, BLACK},  // colour bars
-        {1000, WHITE, BLACK},  // checkerboard
-        {1000, BLACK, WHITE},  // inverse checkerboard
-        {4000, RED, BLACK},    // F
+        rgb_t at_0_0;     // step 0
+        rgb_t at_0_last;  // step 0
+    } expected[] = {
+        {1, 1000, RED, RED},
+        {1, 1000, RGB(0, 255, 0), RGB(0, 255, 0)},
+        {1, 1000, RGB(0, 0, 255), RGB(0, 0, 255)},
+        {1, 1000, WHITE, WHITE},
+        {1, 2000, BLACK, WHITE},                // gradient
+        {1, 3000, WHITE, BLACK},                // colour bars
+        {2, 1000, WHITE, BLACK},                // checkerboard
+        {1, 4000, RED, BLACK},                  // F
+        {PANEL_W * PANEL_H, 10, WHITE, BLACK},  // moving dot
     };
-    for (int k = 0; k < 5; k++) {
-        const int i = 4 + k;
-        CHECK(pattern_steps(i) == 1);
-        CHECK(pattern_step_ms(i) == single[k].ms);
+    const int n = (int)(sizeof expected / sizeof expected[0]);
+    CHECK(pattern_count() == n);
+    for (int i = 0; i < n; i++) {
+        CHECK(pattern_steps(i) == expected[i].steps);
+        CHECK(pattern_step_ms(i) == expected[i].ms);
         pattern_draw(i, 0, fb);
-        CHECK(fb[0][0] == single[k].at_0_0);
-        CHECK(fb[0][PANEL_W - 1] == single[k].at_0_last);
+        CHECK(fb[0][0] == expected[i].at_0_0);
+        CHECK(fb[0][PANEL_W - 1] == expected[i].at_0_last);
     }
+    // Solids fill the panel.
+    pattern_draw(0, 0, fb);
+    CHECK(fb[PANEL_H - 1][PANEL_W - 1] == RED);
+    // Step 1 of the checkerboard is the inverse.
+    pattern_draw(6, 1, fb);
+    CHECK(fb[0][0] == BLACK);
+    CHECK(fb[0][1] == WHITE);
     // The F, not just a red corner.
+    pattern_draw(7, 0, fb);
     CHECK(fb[2][2] == WHITE);
-    CHECK(pattern_steps(9) == PANEL_W * PANEL_H);
-    CHECK(pattern_step_ms(9) == 10);
-    pattern_draw(9, PANEL_W + 1, fb);
+    // The dot follows the step.
+    pattern_draw(8, PANEL_W + 1, fb);
     CHECK(fb[1][1] == WHITE);
     CHECK(lit_count() == 1);
 }

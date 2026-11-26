@@ -1,5 +1,7 @@
 // Checks how ../src/frame.c builds the displayed buffer: gamma, the panel
 // quirk flags (SPEC §4.2) and the PIO pixel word.
+#include <string.h>
+
 #include "../src/config.h"
 #include "../src/frame.h"
 #include "../src/gamma.h"
@@ -19,11 +21,7 @@ static uint8_t gamma_lut[256];
 
 // Red at top-left, green at top-right, blue at bottom-left, black elsewhere.
 static void build(unsigned quirks) {
-    for (int y = 0; y < PANEL_H; y++) {
-        for (int x = 0; x < PANEL_W; x++) {
-            in[y][x] = RGB(0, 0, 0);
-        }
-    }
+    memset(in, 0, sizeof in);
     in[0][0] = RGB(255, 0, 0);
     in[0][W] = RGB(0, 255, 0);
     in[H][0] = RGB(0, 0, 255);

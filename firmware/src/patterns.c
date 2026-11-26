@@ -24,11 +24,12 @@ _Static_assert(PANEL_H >= 14 && PANEL_W >= 12, "The F needs a 12x14 panel");
 
 #define BLACK RGB(0, 0, 0)
 #define WHITE RGB(255, 255, 255)
+#define RED RGB(255, 0, 0)
 
 void pattern_colour_bars(rgb_t fb[PANEL_H][PANEL_W]) {
     static const rgb_t bars[8] = {
         WHITE,           RGB(255, 255, 0), RGB(0, 255, 255), RGB(0, 255, 0),
-        RGB(255, 0, 255), RGB(255, 0, 0),  RGB(0, 0, 255),   BLACK,
+        RGB(255, 0, 255), RED,            RGB(0, 0, 255),   BLACK,
     };
     for (int y = 0; y < PANEL_H; y++) {
         for (int x = 0; x < PANEL_W; x++) {
@@ -62,7 +63,7 @@ void pattern_f(rgb_t fb[PANEL_H][PANEL_W]) {
             }
         }
     }
-    fb[0][0] = RGB(255, 0, 0);
+    fb[0][0] = RED;
 }
 
 void pattern_moving_dot(rgb_t fb[PANEL_H][PANEL_W], int n) {
@@ -70,49 +71,29 @@ void pattern_moving_dot(rgb_t fb[PANEL_H][PANEL_W], int n) {
     fb[n / PANEL_W][n % PANEL_W] = WHITE;
 }
 
-// Adapters to the sequence's draw signature, for the single-frame patterns.
-static void draw_gradient(rgb_t fb[PANEL_H][PANEL_W], int step) {
-    (void)step;
-    pattern_gradient(fb);
-}
-
-static void draw_colour_bars(rgb_t fb[PANEL_H][PANEL_W], int step) {
-    (void)step;
-    pattern_colour_bars(fb);
-}
-
+// Step 0 is the checkerboard, step 1 its inverse.
 static void draw_checkerboard(rgb_t fb[PANEL_H][PANEL_W], int step) {
-    (void)step;
-    pattern_checkerboard(fb, false);
+    pattern_checkerboard(fb, step == 1);
 }
 
-static void draw_checkerboard_inverse(rgb_t fb[PANEL_H][PANEL_W], int step) {
-    (void)step;
-    pattern_checkerboard(fb, true);
-}
-
-static void draw_f(rgb_t fb[PANEL_H][PANEL_W], int step) {
-    (void)step;
-    pattern_f(fb);
-}
-
-// The looped sequence. A pattern with no draw function is a solid colour.
+// The looped sequence. A pattern draws with `draw` (one frame), `draw_step`
+// (frame `step`), or, with neither, is a solid colour.
 static const struct {
-    void (*draw)(rgb_t fb[PANEL_H][PANEL_W], int step);
+    void (*draw)(rgb_t fb[PANEL_H][PANEL_W]);
+    void (*draw_step)(rgb_t fb[PANEL_H][PANEL_W], int step);
     rgb_t solid;
     int steps;
     uint32_t step_ms;
 } sequence[] = {
-    {NULL, RGB(255, 0, 0), 1, 1000},
-    {NULL, RGB(0, 255, 0), 1, 1000},
-    {NULL, RGB(0, 0, 255), 1, 1000},
-    {NULL, WHITE, 1, 1000},
-    {draw_gradient, 0, 1, 2000},
-    {draw_colour_bars, 0, 1, 3000},
-    {draw_checkerboard, 0, 1, 1000},
-    {draw_checkerboard_inverse, 0, 1, 1000},
-    {draw_f, 0, 1, 4000},
-    {pattern_moving_dot, 0, PANEL_W * PANEL_H, 10},
+    {NULL, NULL, RED, 1, 1000},
+    {NULL, NULL, RGB(0, 255, 0), 1, 1000},
+    {NULL, NULL, RGB(0, 0, 255), 1, 1000},
+    {NULL, NULL, WHITE, 1, 1000},
+    {pattern_gradient, NULL, 0, 1, 2000},
+    {pattern_colour_bars, NULL, 0, 1, 3000},
+    {NULL, draw_checkerboard, 0, 2, 1000},
+    {pattern_f, NULL, 0, 1, 4000},
+    {NULL, pattern_moving_dot, 0, PANEL_W * PANEL_H, 10},
 };
 
 int pattern_count(void) {
@@ -129,7 +110,9 @@ uint32_t pattern_step_ms(int index) {
 
 void pattern_draw(int index, int step, rgb_t fb[PANEL_H][PANEL_W]) {
     if (sequence[index].draw) {
-        sequence[index].draw(fb, step);
+        sequence[index].draw(fb);
+    } else if (sequence[index].draw_step) {
+        sequence[index].draw_step(fb, step);
     } else {
         pattern_solid(fb, sequence[index].solid);
     }

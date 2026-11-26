@@ -56,13 +56,15 @@ int main(void) {
     stdio_init_all();
     hub75_init();
 
+    // A running deadline, so the time a swap blocks does not add up over the
+    // moving dot's steps.
+    absolute_time_t until = get_absolute_time();
     while (true) {
         for (int i = 0; i < pattern_count(); i++) {
             for (int step = 0; step < pattern_steps(i); step++) {
                 pattern_draw(i, step, hub75_back_buffer());
                 hub75_swap();
-                const absolute_time_t until =
-                    make_timeout_time_ms(pattern_step_ms(i));
+                until = delayed_by_ms(until, pattern_step_ms(i));
                 while (!time_reached(until)) {
                     print_banner();
                     log_refresh_rate();
