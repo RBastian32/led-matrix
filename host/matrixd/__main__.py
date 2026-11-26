@@ -15,6 +15,7 @@ from matrixd.patterns import PATTERNS
 from matrixd.transport import Transport, is_matrix, open_serial, usb_product
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.example.toml"
+DEFAULT_SECONDS = 10  # send-test run time; demo runs one full cycle instead
 
 
 def _positive_int(text: str) -> int:
@@ -63,7 +64,8 @@ def build_parser() -> argparse.ArgumentParser:
     send_test.add_argument(
         "--seconds",
         type=_positive_float,
-        help=f"run time (default 10; demo: one full cycle, {Demo.CYCLE_SECONDS})",
+        help=f"run time (default {DEFAULT_SECONDS}; "
+        f"demo: one full cycle, {Demo.CYCLE_SECONDS})",
     )
     send_test.add_argument(
         "--brightness", type=_percent, help="set the brightness, 0-100 percent"
@@ -184,7 +186,7 @@ def main(
     if args.command == "list-ports":
         return list_ports_command(serial_port, list_ports)
     if args.seconds is None:
-        args.seconds = Demo.CYCLE_SECONDS if args.pattern == "demo" else 10
+        args.seconds = Demo.CYCLE_SECONDS if args.pattern == "demo" else DEFAULT_SECONDS
     link = Transport(
         width,
         height,
