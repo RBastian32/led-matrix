@@ -41,4 +41,10 @@ int text_width(const font_t *font, const char *str);
 void draw_text(rgb_t buf[PANEL_H][PANEL_W], int x, int y, const font_t *font,
                const char *str, rgb_t rgb);
 
+// Draws `str` with its top row at `y`, centred on its lit pixels rather than
+// its glyph cells, so blank edge columns (as in '1' or '7') do not shift it.
+// Text without lit pixels draws nothing.
+void draw_text_centred(rgb_t buf[PANEL_H][PANEL_W], int y, const font_t *font,
+                       const char *str, rgb_t rgb);
+
 #endif

@@ -39,7 +39,9 @@
 #define MAX_BRIGHTNESS 40
 
 // Fallback clock format (SPEC §4.6): 0 = 12-hour 'H:MM', 1 = 24-hour 'HH:MM'.
+#ifndef CLOCK_24H
 #define CLOCK_24H 0
+#endif
 
 // Gamma exponent for the 256-entry correction LUT (SPEC §4.2).
 #define GAMMA 2.2

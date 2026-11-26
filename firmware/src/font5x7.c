@@ -1,5 +1,6 @@
 #include "font5x7.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -121,6 +122,10 @@ int text_width(const font_t *font, const char *str) {
 
 void draw_text(rgb_t buf[PANEL_H][PANEL_W], int x, int y, const font_t *font,
                const char *str, rgb_t rgb) {
+    // Off-panel rows are rejected before y + r, which could overflow.
+    if (y >= PANEL_H || y <= -font->height) {
+        return;
+    }
     for (; *str && x < PANEL_W; str++) {
         const glyph_t *g = glyph_or_space(font, *str);
         const int w = glyph_width(g);
@@ -137,5 +142,39 @@ void draw_text(rgb_t buf[PANEL_H][PANEL_W], int x, int y, const font_t *font,
             }
         }
         x += w + 1;
+    }
+}
+
+// Columns of the first and last lit pixel of `str`, from its left edge, or
+// false when nothing is lit.
+static bool lit_span(const font_t *font, const char *str, int *first,
+                     int *last) {
+    *first = -1;
+    int x = 0;
+    for (const char *c = str; *c; c++) {
+        const glyph_t *g = glyph_or_space(font, *c);
+        const int w = glyph_width(g);
+        for (int col = 0; col < w; col++) {
+            for (int r = 0; r < font->height; r++) {
+                if (g->rows[r][col] == '#') {
+                    if (*first < 0) {
+                        *first = x + col;
+                    }
+                    *last = x + col;
+                    break;
+                }
+            }
+        }
+        x += w + 1;
+    }
+    return *first >= 0;
+}
+
+void draw_text_centred(rgb_t buf[PANEL_H][PANEL_W], int y, const font_t *font,
+                       const char *str, rgb_t rgb) {
+    int first, last;
+    if (lit_span(font, str, &first, &last)) {
+        draw_text(buf, (PANEL_W - (last - first + 1)) / 2 - first, y, font,
+                  str, rgb);
     }
 }

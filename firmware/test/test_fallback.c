@@ -4,6 +4,9 @@
 //
 // To regenerate the expected files after an intended layout change, run
 // `UPDATE_EXPECTED=1 make -C led-matrix/firmware/test` and review the diff.
+// The synced screen has one file per clock format; for the 24-hour one, run
+// it after `make clean` with CFLAGS="-std=c11 -Wall -Wextra -Werror -O1
+// -DCLOCK_24H=1".
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,6 +16,8 @@
 #include "../src/frame.h"
 #include "test_pixels.h"
 #include "test_runner.h"
+
+#define SYNCED_CLOCK_TOP 1
 
 #define HMS(h, m) ((int32_t)(h) * 3600 + (int32_t)(m) * 60)
 
@@ -144,13 +149,30 @@ static void test_widest_strings_fit(void) {
     check_fits(&font_5x7, "199C");
     check_fits(&font_5x7, "-99C");
     check_fits(&font_3x5, "NO HOST");
-    // Every minute of the day, in both formats.
+}
+
+// Every minute of the day, in both formats: the clock fits and its lit pixels
+// are centred within 1 px, the way fallback_draw places it.
+static void check_clock_centred(const char *clock) {
+    CHECK(text_width(&font_5x7, clock) <= PANEL_W);
+    memset(buf, 0, sizeof buf);
+    draw_text_centred(buf, SYNCED_CLOCK_TOP, &font_5x7, clock, WHITE);
+    const box_t b = lit_box(0, PANEL_H - 1);
+    CHECK(b.n == glyph_pixels(&font_5x7, clock));
+    if (!centred(b)) {
+        fprintf(stderr, "'%s' not centred: margins %d/%d\n", clock, b.left,
+                PANEL_W - 1 - b.right);
+        CHECK(!"clock centred");
+    }
+}
+
+static void test_every_minute_centred(void) {
     char s[6];
     for (int32_t m = 0; m < 24 * 60; m++) {
         fallback_format_time(s, m * 60, false);
-        CHECK(text_width(&font_5x7, s) <= PANEL_W);
+        check_clock_centred(s);
         fallback_format_time(s, m * 60, true);
-        CHECK(text_width(&font_5x7, s) <= PANEL_W);
+        check_clock_centred(s);
     }
 }
 
@@ -161,8 +183,9 @@ static void draw_synced(int32_t sod) {
 }
 
 static void test_synced_layout(void) {
-    const int32_t times[] = {HMS(9, 47), HMS(12, 5), HMS(12, 59), HMS(1, 11),
-                             HMS(10, 0)};
+    const int32_t times[] = {HMS(9, 47), HMS(12, 5),  HMS(12, 59), HMS(1, 11),
+                             HMS(10, 0), HMS(9, 41),  HMS(20, 1),  HMS(11, 11),
+                             HMS(7, 17), HMS(21, 47)};
     for (size_t i = 0; i < sizeof times / sizeof times[0]; i++) {
         memset(buf, 0x55, sizeof buf);  // fallback_draw must clear it.
         draw_synced(times[i]);
@@ -191,7 +214,7 @@ static void draw_unsynced(uint32_t now_ms, int temp_c) {
 }
 
 static void test_unsynced_layout(void) {
-    const int temps[] = {41, -40, 199, 7, 500};
+    const int temps[] = {41, -40, 199, 7, 500, 1, 11};
     for (size_t i = 0; i < sizeof temps / sizeof temps[0]; i++) {
         memset(buf, 0x55, sizeof buf);
         draw_unsynced(1234, temps[i]);
@@ -279,9 +302,10 @@ static void check_expected(const char *name) {
     }
 }
 
+// One synced expectation per clock format, picked by CLOCK_24H.
 static void test_expected_screens(void) {
     draw_synced(HMS(21, 47));
-    check_expected("fallback_synced");
+    check_expected(CLOCK_24H ? "fallback_synced_24h" : "fallback_synced_12h");
     draw_unsynced(0, 41);
     check_expected("fallback_unsynced");
 }
@@ -291,6 +315,7 @@ int main(void) {
     RUN_TEST(test_format_time_24h);
     RUN_TEST(test_format_temp_clamps);
     RUN_TEST(test_widest_strings_fit);
+    RUN_TEST(test_every_minute_centred);
     RUN_TEST(test_synced_layout);
     RUN_TEST(test_unsynced_layout);
     RUN_TEST(test_breathing);

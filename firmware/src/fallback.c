@@ -51,8 +51,7 @@ uint8_t fallback_breath_level(uint32_t now_ms) {
 
 static void draw_centred(rgb_t buf[PANEL_H][PANEL_W], int y,
                          const font_t *font, const char *str, uint8_t grey) {
-    draw_text(buf, (PANEL_W - text_width(font, str)) / 2, y, font, str,
-              RGB(grey, grey, grey));
+    draw_text_centred(buf, y, font, str, RGB(grey, grey, grey));
 }
 
 void fallback_draw(rgb_t buf[PANEL_H][PANEL_W], const fallback_state *st) {

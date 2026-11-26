@@ -1,4 +1,6 @@
 // Checks the fonts, text_width and draw_text in ../src/font5x7.c.
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../src/config.h"
@@ -102,6 +104,13 @@ static void test_draw_text_never_writes_out_of_bounds(void) {
             draw_text(guarded.fb, x, y, &font_3x5, long_str, WHITE);
         }
     }
+    // Origins far off the panel must not overflow the row or column offsets.
+    const int far[] = {INT_MIN, INT_MIN + 1, -1000, 1000, INT_MAX - 1, INT_MAX};
+    for (size_t i = 0; i < sizeof far / sizeof far[0]; i++) {
+        draw_text(guarded.fb, 0, far[i], &font_5x7, long_str, WHITE);
+        draw_text(guarded.fb, far[i], 0, &font_5x7, long_str, WHITE);
+        draw_text(guarded.fb, far[i], far[i], &font_3x5, long_str, WHITE);
+    }
     for (int i = 0; i < 64; i++) {
         CHECK(guarded.before[i] == canary);
         CHECK(guarded.after[i] == canary);
@@ -119,6 +128,51 @@ static void test_draw_text_unknown_char_draws_nothing(void) {
     CHECK(lit_count(buf) == 0);
 }
 
+// Lit-pixel margins of the text drawn by draw_text_centred.
+static void ink_margins(const font_t *font, const char *str, int *left,
+                        int *right) {
+    clear();
+    draw_text_centred(buf, 0, font, str, WHITE);
+    *left = PANEL_W;
+    *right = PANEL_W;
+    for (int y = 0; y < PANEL_H; y++) {
+        for (int x = 0; x < PANEL_W; x++) {
+            if (buf[y][x] != BLACK) {
+                if (x < *left) *left = x;
+                if (PANEL_W - 1 - x < *right) *right = PANEL_W - 1 - x;
+            }
+        }
+    }
+}
+
+static int ink_centred(const font_t *font, const char *str) {
+    int left, right;
+    ink_margins(font, str, &left, &right);
+    const int ok = left < PANEL_W && abs(left - right) <= 1 &&
+                   lit_count(buf) == glyph_pixels(font, str);
+    if (!ok) {
+        fprintf(stderr, "'%s' not centred: margins %d/%d\n", str, left, right);
+    }
+    return ok;
+}
+
+// Centring uses the lit pixels, not the glyph cells: glyphs such as '1' and
+// '7' have blank columns at their edges.
+static void test_draw_text_centred_on_lit_pixels(void) {
+    const char *strs[] = {"9:41", "20:01", "01:11", "1:11", "11:11", "7:17",
+                          "41C",  "-40C",  "199C",  "1C"};
+    for (size_t i = 0; i < sizeof strs / sizeof strs[0]; i++) {
+        CHECK(ink_centred(&font_5x7, strs[i]));
+        CHECK(ink_centred(&font_3x5, strs[i]));
+    }
+    CHECK(ink_centred(&font_3x5, "NO HOST"));
+    // Text without lit pixels draws nothing.
+    clear();
+    draw_text_centred(buf, 0, &font_5x7, " ", WHITE);
+    draw_text_centred(buf, 0, &font_5x7, "", WHITE);
+    CHECK(lit_count(buf) == 0);
+}
+
 int main(void) {
     RUN_TEST(test_font_5x7_glyphs);
     RUN_TEST(test_font_3x5_glyphs);
@@ -127,5 +181,6 @@ int main(void) {
     RUN_TEST(test_draw_text_second_glyph_after_gap);
     RUN_TEST(test_draw_text_never_writes_out_of_bounds);
     RUN_TEST(test_draw_text_unknown_char_draws_nothing);
+    RUN_TEST(test_draw_text_centred_on_lit_pixels);
     return test_failures ? 1 : 0;
 }
