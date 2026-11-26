@@ -25,6 +25,7 @@ TIME_SYNC_S = 600.0
 KEEPALIVE_S = 1.0
 READ_TIMEOUT_S = 0.05
 WRITE_TIMEOUT_S = 1.0
+MIN_WRITE_TIMEOUT_S = 0.01  # for a write that starts at the deadline
 
 _SERIAL_ERRORS: tuple[type[Exception], ...] = (OSError,)
 try:
@@ -105,6 +106,7 @@ class Transport:
         self._decoder = protocol.Decoder()
         self._retry_at = clock()
         self._synced_at = 0.0
+        self._deadline = math.inf
         self._last_frame: bytes | None = None
         self._last_frame_at = 0.0
         self._problem: str | None = None
@@ -120,11 +122,13 @@ class Transport:
     def poll(self, deadline: float = math.inf) -> None:
         """Connects when due; when connected, reads and re-sends TIME_SYNC.
 
-        A connect stops waiting for INFO at `deadline` on the clock.
+        `deadline` on the clock bounds the wait for INFO, and the writes of
+        this call and of later send_frame calls.
         """
+        self._deadline = deadline
         if self._port is None:
             if self._clock() >= self._retry_at:
-                self._connect(deadline)
+                self._connect()
             return
         self.read()
         if self.connected and self._clock() - self._synced_at >= TIME_SYNC_S:
@@ -180,7 +184,7 @@ class Transport:
             except _SERIAL_ERRORS:
                 pass  # The device is gone; there is nothing left to release.
 
-    def _connect(self, deadline: float) -> None:
+    def _connect(self) -> None:
         try:
             device = find_port(self._configured, self._list_ports)
             if device is None:
@@ -190,7 +194,7 @@ class Transport:
             self._port.reset_input_buffer()
             self._decoder = protocol.Decoder()
             self._write(protocol.TYPE_HELLO)
-            info = self._await_info(deadline)
+            info = self._await_info()
             if info is None:
                 self._drop(f"no INFO reply from {device}")
                 return
@@ -212,9 +216,9 @@ class Transport:
         self._problem = None
         self._log(f"connected to {device}")
 
-    def _await_info(self, deadline: float) -> bytes | None:
+    def _await_info(self) -> bytes | None:
         """The INFO payload, discarding everything that arrives before it."""
-        deadline = min(self._clock() + INFO_TIMEOUT_S, deadline)
+        deadline = min(self._clock() + INFO_TIMEOUT_S, self._deadline)
         while (remaining := deadline - self._clock()) > 0:
             if remaining < READ_TIMEOUT_S:
                 self._port.timeout = remaining
@@ -233,6 +237,9 @@ class Transport:
 
     def _write(self, type_: int, payload: bytes = b"") -> None:
         packet = protocol.encode(type_, payload)
+        remaining = self._deadline - self._clock()
+        if remaining < WRITE_TIMEOUT_S:
+            self._port.write_timeout = max(remaining, MIN_WRITE_TIMEOUT_S)
         written = self._port.write(packet)
         if written != len(packet):
             # pyserial on Windows returns a short count for a canceled write.

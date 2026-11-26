@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from matrixd import protocol
+from matrixd.transport import READ_TIMEOUT_S, WRITE_TIMEOUT_S
 
 HOST_LENS = {
     protocol.TYPE_HELLO,
@@ -39,7 +40,8 @@ class FakePort:
         self.board = board
         self.rx = bytearray(board.stale)
         self.closed = False
-        self.timeout = 0.05
+        self.timeout = READ_TIMEOUT_S
+        self.write_timeout = WRITE_TIMEOUT_S
 
     @property
     def in_waiting(self):
@@ -64,6 +66,9 @@ class FakePort:
         assert type_ in HOST_LENS
         payload = data[protocol.HEADER_LEN : protocol.HEADER_LEN + length]
         assert data == protocol.encode(type_, payload)
+        if type_ == self.board.stalled_write:
+            self.board.clock.sleep(self.write_timeout)
+            raise OSError("write timeout")
         if type_ == self.board.short_write:
             self.board.short_write = None  # once
             return len(data) - 1
@@ -89,6 +94,7 @@ class FakeBoard:
         self.plugged = True
         self.broken = False  # the open port raises, as after an unplug
         self.short_write = None  # packet type whose next write is cut short
+        self.stalled_write = None  # packet type the device stops taking
         self.stale = b""  # waiting in the input buffer at open
         self.before_info = b""  # arrives after HELLO, ahead of INFO
         self.packets = []

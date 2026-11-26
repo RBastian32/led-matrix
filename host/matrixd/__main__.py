@@ -128,7 +128,7 @@ def send_test_command(
         while frame == 0 or next_tick < end - 1e-6:
             link.poll(end)
             payload = protocol.pack_frame(pattern(width, height, frame))
-            if clock() < end:
+            if clock() < end:  # Checked after rendering, just before the write.
                 sent += link.send_frame(payload, period)
             frame += 1
             next_tick += period

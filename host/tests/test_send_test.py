@@ -144,6 +144,14 @@ def test_no_frame_is_sent_after_the_deadline(board, clock, run, capsys):
     assert capsys.readouterr().out == "sent 0 frames, 0 NAKs, 0 reconnects\n"
 
 
+@pytest.mark.parametrize("stalled", [protocol.TYPE_HELLO, protocol.TYPE_FRAME])
+def test_a_stalled_write_does_not_stretch_the_run(board, clock, run, stalled):
+    board.stalled_write = stalled
+    start = clock()
+    assert run("send-test", "bars", "--seconds", "0.3") == 0
+    assert clock() - start <= 0.3 + 0.1  # one frame interval at 10 FPS
+
+
 @pytest.mark.parametrize("seconds", ["5e-7", "1e-300"])
 def test_a_tiny_duration_still_polls_once(board, run, capsys, seconds):
     board.plugged = False
