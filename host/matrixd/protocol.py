@@ -68,8 +68,9 @@ class Decoder:
 
     Only INFO, PONG and NAK with their exact lengths are accepted. Any other
     header, including a host -> device type, is dropped at once, without
-    waiting for its body; a packet with a bad CRC is dropped. Either way
-    decoding resumes after its magic. The host never NAKs.
+    waiting for its body, and decoding resumes after its magic. A packet with
+    a bad CRC is dropped whole, as the firmware parser does, and decoding
+    resumes after it. The host never NAKs.
     """
 
     def __init__(self) -> None:
@@ -99,9 +100,7 @@ class Decoder:
             (crc,) = struct.unpack_from("<H", buf, end - CRC_LEN)
             if crc == crc16(buf[2 : end - CRC_LEN]):
                 packets.append((type_, bytes(buf[HEADER_LEN : end - CRC_LEN])))
-                del buf[:end]
-            else:
-                del buf[:2]
+            del buf[:end]
 
 
 def rgb565(r: int, g: int, b: int) -> int:

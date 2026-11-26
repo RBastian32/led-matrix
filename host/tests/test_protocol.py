@@ -147,6 +147,14 @@ def test_bad_crc_info_hiding_frame_header_then_pong(decoder):
     assert decoder.feed(bytes(bad) + p.encode(p.TYPE_PONG, b"")) == [(p.TYPE_PONG, b"")]
 
 
+def test_bad_crc_info_ending_in_info_header_then_pong(decoder):
+    """A bad-CRC packet is dropped whole, like the firmware parser does."""
+    fake = bytes([p.MAGIC0, p.MAGIC1, p.TYPE_INFO]) + struct.pack("<H", p.LEN_INFO)
+    bad = bytearray(p.encode(p.TYPE_INFO, bytes(p.LEN_INFO - len(fake)) + fake))
+    bad[-1] ^= 0x01
+    assert decoder.feed(bytes(bad) + p.encode(p.TYPE_PONG, b"")) == [(p.TYPE_PONG, b"")]
+
+
 def test_one_byte_at_a_time(decoder):
     data = p.encode(*device_packets()[0])
     out = []
