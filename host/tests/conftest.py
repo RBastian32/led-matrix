@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from matrixd import protocol
+from matrixd.__main__ import main
 from matrixd.transport import READ_TIMEOUT_S, WRITE_TIMEOUT_S
 
 HOST_LENS = {
@@ -145,6 +146,20 @@ def clock():
 @pytest.fixture
 def board(clock):
     return FakeBoard(clock)
+
+
+@pytest.fixture
+def run(board, clock):
+    def run(*argv, sleep=clock.sleep):
+        return main(
+            list(argv),
+            clock=clock,
+            sleep=sleep,
+            list_ports=board.list_ports,
+            open_port=board.open_port,
+        )
+
+    return run
 
 
 @pytest.fixture

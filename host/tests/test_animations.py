@@ -192,16 +192,9 @@ def test_life_reseeds_after_a_repeated_state(still):
 
 
 @pytest.fixture
-def sent(board, clock):
+def sent(board, run):
     def sent(*argv):
-        code = main(
-            ["send-test", *argv],
-            clock=clock,
-            sleep=clock.sleep,
-            list_ports=board.list_ports,
-            open_port=board.open_port,
-        )
-        assert code == 0
+        assert run("send-test", *argv) == 0
         payloads = board.payloads(protocol.TYPE_FRAME)
         board.packets.clear()
         return payloads

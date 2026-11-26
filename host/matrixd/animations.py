@@ -8,7 +8,7 @@ the top-left. The same seed gives the same frames.
 import colorsys
 import math
 import random
-from collections import deque
+from collections import Counter, deque
 
 from matrixd.patterns import Pixels
 
@@ -101,8 +101,8 @@ class Fire:
 class Rain:
     """'Matrix rain': one falling streak at a time in each column."""
 
-    _HEAD = (180, 255, 180)
-    _TAIL = tuple((0, 210 - 33 * i, 0) for i in range(6))  # nearest the head first
+    # The head, then the fading tail.
+    _STREAK = ((180, 255, 180), *((0, 210 - 33 * i, 0) for i in range(6)))
     _START_CHANCE = 0.08  # per idle column per frame
 
     def __init__(self, width: int, height: int, seed: int | None = None):
@@ -124,14 +124,14 @@ class Rain:
         for x, streak in enumerate(self.streaks):
             if streak:
                 streak[0] += streak[1]
-                if int(streak[0]) - len(self._TAIL) >= self.height:
+                if int(streak[0]) - len(self._STREAK) + 1 >= self.height:
                     streak = self.streaks[x] = None
             elif self.rng.random() < self._START_CHANCE:
                 streak = self.streaks[x] = [0.0, self.rng.uniform(0.25, 1.0)]
             if not streak:
                 continue
             head = int(streak[0])
-            for i, colour in enumerate((self._HEAD, *self._TAIL)):
+            for i, colour in enumerate(self._STREAK):
                 if 0 <= head - i < self.height:
                     pixels[(head - i) * self.width + x] = colour
         return pixels
@@ -142,13 +142,12 @@ Cells = set[tuple[int, int]]
 
 def life_next(cells: Cells, width: int, height: int) -> Cells:
     """One generation of Conway's Game of Life on a wrapping board."""
-    neighbours: dict[tuple[int, int], int] = {}
+    neighbours: Counter[tuple[int, int]] = Counter()
     for x, y in cells:
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
                 if dx or dy:
-                    cell = ((x + dx) % width, (y + dy) % height)
-                    neighbours[cell] = neighbours.get(cell, 0) + 1
+                    neighbours[(x + dx) % width, (y + dy) % height] += 1
     return {c for c, n in neighbours.items() if n == 3 or (n == 2 and c in cells)}
 
 
@@ -176,12 +175,12 @@ class Life:
 
     def _reseed(self) -> None:
         self.seed_cells(
-            [
+            {
                 (x, y)
                 for y in range(self.height)
                 for x in range(self.width)
                 if self.rng.random() < self._DENSITY
-            ]
+            }
         )
 
     def _advance(self) -> None:

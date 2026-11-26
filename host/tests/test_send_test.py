@@ -6,20 +6,6 @@ from matrixd.__main__ import main
 from matrixd.patterns import PATTERNS
 
 
-@pytest.fixture
-def run(board, clock):
-    def run(*argv, sleep=clock.sleep):
-        return main(
-            list(argv),
-            clock=clock,
-            sleep=sleep,
-            list_ports=board.list_ports,
-            open_port=board.open_port,
-        )
-
-    return run
-
-
 @pytest.mark.parametrize("name", ["bars", "gradient", "grid"])
 @pytest.mark.parametrize(("width", "height"), [(32, 16), (8, 4)])
 def test_every_pattern_frame_differs_from_the_one_before(name, width, height):
