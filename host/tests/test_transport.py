@@ -5,7 +5,7 @@ import pytest
 from matrixd import protocol
 from matrixd.transport import Transport, find_port
 
-FRAME_A = bytes(32 * 16 * 2)
+FRAME_A = bytes(protocol.frame_len(32, 16))
 FRAME_B = b"\xff" * len(FRAME_A)
 
 
@@ -16,18 +16,16 @@ def messages():
 
 @pytest.fixture
 def make_transport(board, clock, messages):
-    def make(**kwargs):
-        return Transport(
-            32,
-            16,
-            clock=clock,
-            wall_clock=lambda: 1_800_000_000.7,
-            utc_offset=lambda unix: -360,
-            list_ports=board.list_ports,
-            open_port=board.open_port,
-            log=messages.append,
-            **kwargs,
-        )
+    def make(**overrides):
+        kwargs = {
+            "clock": clock,
+            "wall_clock": lambda: 1_800_000_000.7,
+            "utc_offset": lambda unix: -360,
+            "list_ports": board.list_ports,
+            "open_port": board.open_port,
+            "log": messages.append,
+        }
+        return Transport(32, 16, **(kwargs | overrides))
 
     return make
 
@@ -152,7 +150,7 @@ def test_serial_error_mid_stream_reconnects_and_resumes(board, clock, make_trans
     assert board.payloads(protocol.TYPE_FRAME) == [FRAME_A, FRAME_B]
 
 
-def test_a_read_error_and_a_failed_listing_do_not_raise(board, clock, make_transport):
+def test_a_read_error_and_a_failed_listing_do_not_raise(board, make_transport):
     link = make_transport()
     link.poll()
     board.broken = True
@@ -162,7 +160,7 @@ def test_a_read_error_and_a_failed_listing_do_not_raise(board, clock, make_trans
     def fail():
         raise OSError("listing failed")
 
-    link = Transport(32, 16, clock=clock, list_ports=fail, open_port=board.open_port)
+    link = make_transport(list_ports=fail)
     link.poll()
     assert not link.connected
 

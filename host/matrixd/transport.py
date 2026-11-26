@@ -79,7 +79,7 @@ class Transport:
         log: Callable[[str], None] = lambda message: None,
     ) -> None:
         self.naks = 0
-        self.reconnects = 0
+        self._connects = 0
         self._size = (width, height)
         self._configured = port
         self._brightness = brightness
@@ -95,12 +95,15 @@ class Transport:
         self._synced_at = 0.0
         self._last_frame: bytes | None = None
         self._last_frame_at = 0.0
-        self._has_connected = False
         self._problem: str | None = None
 
     @property
     def connected(self) -> bool:
         return self._port is not None
+
+    @property
+    def reconnects(self) -> int:
+        return max(0, self._connects - 1)
 
     def poll(self) -> None:
         """Connects when due; when connected, reads and re-sends TIME_SYNC."""
@@ -189,9 +192,7 @@ class Transport:
         except _SERIAL_ERRORS as error:
             self._drop(f"serial error: {error}")
             return
-        if self._has_connected:
-            self.reconnects += 1
-        self._has_connected = True
+        self._connects += 1
         self._last_frame = None
         self._problem = None
         self._log(f"connected to {device}")

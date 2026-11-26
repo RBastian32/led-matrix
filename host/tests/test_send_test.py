@@ -8,11 +8,11 @@ from matrixd.patterns import PATTERNS
 
 @pytest.fixture
 def run(board, clock):
-    def run(*argv):
+    def run(*argv, sleep=clock.sleep):
         return main(
             list(argv),
             clock=clock,
-            sleep=clock.sleep,
+            sleep=sleep,
             list_ports=board.list_ports,
             open_port=board.open_port,
         )
@@ -54,7 +54,7 @@ def test_brightness_option(board, run):
     assert board.payloads(protocol.TYPE_BRIGHTNESS) == [bytes([15])]
 
 
-def test_summary_counts_naks_and_reconnects(board, clock, capsys):
+def test_summary_counts_naks_and_reconnects(board, clock, run, capsys):
     ticks = []
 
     def sleep(seconds):
@@ -65,13 +65,7 @@ def test_summary_counts_naks_and_reconnects(board, clock, capsys):
         if len(ticks) == 20:
             board.reply(protocol.encode(protocol.TYPE_NAK, bytes([1])))
 
-    main(
-        ["send-test", "gradient", "--seconds", "3"],
-        clock=clock,
-        sleep=sleep,
-        list_ports=board.list_ports,
-        open_port=board.open_port,
-    )
+    run("send-test", "gradient", "--seconds", "3", sleep=sleep)
     sent = len(board.payloads(protocol.TYPE_FRAME))
     assert capsys.readouterr().out == f"sent {sent} frames, 1 NAKs, 1 reconnects\n"
     assert sent > 15

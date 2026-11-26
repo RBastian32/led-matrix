@@ -89,7 +89,9 @@ class FakeBoard:
         self.ports = []
 
     def info(self):
-        payload = struct.pack("<BHHBBH", 1, self.width, self.height, 0, 1, 200)
+        payload = struct.pack(
+            "<BHHBBH", protocol.VERSION, self.width, self.height, 0, 1, 200
+        )
         return protocol.encode(protocol.TYPE_INFO, payload)
 
     def check(self):

@@ -10,7 +10,7 @@ from serial.tools import list_ports as serial_list_ports
 
 from matrixd import protocol
 from matrixd.patterns import PATTERNS
-from matrixd.transport import Transport, find_port, is_matrix, open_serial
+from matrixd.transport import Transport, is_matrix, open_serial
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.example.toml"
 
@@ -97,10 +97,9 @@ def list_ports_command(serial_port: str, list_ports) -> int:
     if not ports:
         print("no serial ports found")
         return 0
-    chosen = find_port(serial_port, lambda: ports)
     for p in ports:
         usb_id = f"{p.vid:04x}:{p.pid:04x}" if p.vid is not None else "----:----"
-        matrix = p.device == chosen or (serial_port == "auto" and is_matrix(p))
+        matrix = is_matrix(p) if serial_port == "auto" else p.device == serial_port
         mark = "  <- matrix" if matrix else ""
         print(f"{p.device}  {usb_id}  {p.product or '-'}{mark}")
     return 0
