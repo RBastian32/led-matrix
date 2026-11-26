@@ -125,6 +125,16 @@ bool hostlink_send(hostlink_t *l, uint8_t type, const uint8_t *payload,
 // PROTO_HEADER_LEN. Bytes beyond it wait in the USB FIFO.
 size_t hostlink_rx_budget(const hostlink_t *l);
 
+// Queues the reply that a valid packet asks for: INFO with `refresh_hz` for
+// HELLO, PONG for PING. Other types get none.
+void hostlink_reply(hostlink_t *l, const proto_parser_t *p,
+                    uint16_t refresh_hz);
+
+// Records that bytes wait in the USB FIFO at `now_ms` but the budget is 0, so
+// the wait is the device's, not a gap from the host, and does not count
+// towards PROTO_INTERBYTE_TIMEOUT_MS.
+void hostlink_rx_held(hostlink_t *l, uint64_t now_ms);
+
 // Called by hostlink_feed for each valid packet; `ctx` is the pointer given
 // to hostlink_feed.
 typedef void (*hostlink_packet_fn)(const proto_parser_t *p, void *ctx);

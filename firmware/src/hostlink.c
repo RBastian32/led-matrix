@@ -125,6 +125,21 @@ size_t hostlink_rx_budget(const hostlink_t *l) {
     return (size_t)(TXQ_ITEMS - l->tx.count) * PROTO_HEADER_LEN;
 }
 
+void hostlink_reply(hostlink_t *l, const proto_parser_t *p,
+                    uint16_t refresh_hz) {
+    if (p->type == PROTO_TYPE_HELLO) {
+        uint8_t info[PROTO_LEN_INFO];
+        info_payload(info, refresh_hz);
+        hostlink_send(l, PROTO_TYPE_INFO, info, sizeof info);
+    } else if (p->type == PROTO_TYPE_PING) {
+        hostlink_send(l, PROTO_TYPE_PONG, NULL, 0);
+    }
+}
+
+void hostlink_rx_held(hostlink_t *l, uint64_t now_ms) {
+    l->last_rx_ms = now_ms;
+}
+
 void hostlink_feed(hostlink_t *l, const uint8_t *data, size_t n,
                    uint64_t now_ms, hostlink_packet_fn on_packet, void *ctx) {
     if (n == 0) {

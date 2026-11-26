@@ -319,8 +319,8 @@ static void test_txq_rejects_bad_sizes(void) {
     CHECK(drain(&q, TXQ_ITEM_MAX, out) == TXQ_ITEM_MAX);
 }
 
-// Records the packets that hostlink_feed hands over, and answers HELLO and
-// PING the way main.c does.
+// Records the packets that hostlink_feed hands over, and queues their
+// replies the way main.c does.
 typedef struct {
     hostlink_t *link;
     int packets;
@@ -331,13 +331,14 @@ static void on_packet(const proto_parser_t *p, void *ctx) {
     packet_log_t *log = ctx;
     log->packets++;
     log->last_type = p->type;
-    if (p->type == PROTO_TYPE_PING) {
-        CHECK(hostlink_send(log->link, PROTO_TYPE_PONG, NULL, 0));
-    } else if (p->type == PROTO_TYPE_HELLO) {
-        uint8_t info[PROTO_LEN_INFO];
-        info_payload(info, 0);
-        CHECK(hostlink_send(log->link, PROTO_TYPE_INFO, info, sizeof info));
-    }
+    hostlink_reply(log->link, p, 0);
+}
+
+// Starts a session on the shared link; returns a log for its packets.
+static packet_log_t connected_link(void) {
+    hostlink_init(&link);
+    hostlink_set_connected(&link, true);
+    return (packet_log_t){.link = &link};
 }
 
 // Runs main-loop passes over `in` as the bytes waiting in the USB RX FIFO:
@@ -380,9 +381,7 @@ static int count_packets(const uint8_t *b, size_t n, uint8_t type) {
 #define BURST 12  // More PINGs than one 64-byte read and the queue together.
 
 static void test_ping_burst_gets_every_pong(void) {
-    hostlink_init(&link);
-    hostlink_set_connected(&link, true);
-    packet_log_t log = {.link = &link};
+    packet_log_t log = connected_link();
     const size_t ping_len = PROTO_HEADER_LEN + PROTO_CRC_LEN;
     uint8_t in[BURST * (PROTO_HEADER_LEN + PROTO_CRC_LEN)];
     for (int i = 0; i < BURST; i++) {
@@ -395,9 +394,7 @@ static void test_ping_burst_gets_every_pong(void) {
 }
 
 static void test_bad_header_burst_gets_every_nak(void) {
-    hostlink_init(&link);
-    hostlink_set_connected(&link, true);
-    packet_log_t log = {.link = &link};
+    packet_log_t log = connected_link();
     // The shortest input that earns a reply: a header with a bad length.
     const uint8_t bad[PROTO_HEADER_LEN] = {PROTO_MAGIC0, PROTO_MAGIC1,
                                            PROTO_TYPE_PING, 0xFF, 0xFF};
@@ -426,13 +423,11 @@ static void test_rx_budget_follows_queue_room(void) {
 // Feeds a stale partial FRAME header at 1000 ms, then a HELLO `gap_ms` later;
 // returns the packets the HELLO produced.
 static int hello_after_stale_header(uint64_t gap_ms) {
-    hostlink_init(&link);
-    hostlink_set_connected(&link, true);
-    packet_log_t log = {.link = &link};
-    const uint8_t header[PROTO_HEADER_LEN] = {
-        PROTO_MAGIC0, PROTO_MAGIC1, PROTO_TYPE_FRAME,
-        (uint8_t)(PROTO_LEN_FRAME & 0xFF), (uint8_t)(PROTO_LEN_FRAME >> 8)};
-    hostlink_feed(&link, header, sizeof header, 1000, on_packet, &log);
+    packet_log_t log = connected_link();
+    static uint8_t frame[PROTO_MAX_PACKET];
+    static const uint8_t pixels[PROTO_LEN_FRAME];
+    proto_encode(PROTO_TYPE_FRAME, pixels, PROTO_LEN_FRAME, frame);
+    hostlink_feed(&link, frame, PROTO_HEADER_LEN, 1000, on_packet, &log);
     uint8_t hello[PROTO_HEADER_LEN + PROTO_CRC_LEN];
     proto_encode(PROTO_TYPE_HELLO, NULL, 0, hello);
     hostlink_feed(&link, hello, sizeof hello, 1000 + gap_ms, on_packet, &log);
@@ -454,14 +449,24 @@ static void test_interbyte_gap_under_timeout_keeps_parser(void) {
     CHECK(hello_after_stale_header(PROTO_INTERBYTE_TIMEOUT_MS - 1) == 0);
     CHECK(link.tx.count == 0);
     // A PING split across two reads under the timeout completes.
-    hostlink_init(&link);
-    hostlink_set_connected(&link, true);
-    packet_log_t log = {.link = &link};
+    packet_log_t log = connected_link();
     uint8_t ping[PROTO_HEADER_LEN + PROTO_CRC_LEN];
     proto_encode(PROTO_TYPE_PING, NULL, 0, ping);
     hostlink_feed(&link, ping, 3, 1000, on_packet, &log);
     hostlink_feed(&link, ping + 3, sizeof ping - 3,
                   1000 + PROTO_INTERBYTE_TIMEOUT_MS - 1, on_packet, &log);
+    CHECK(log.packets == 1 && log.last_type == PROTO_TYPE_PING);
+}
+
+static void test_held_reads_do_not_time_out(void) {
+    packet_log_t log = connected_link();
+    uint8_t ping[PROTO_HEADER_LEN + PROTO_CRC_LEN];
+    proto_encode(PROTO_TYPE_PING, NULL, 0, ping);
+    hostlink_feed(&link, ping, 3, 1000, on_packet, &log);
+    // The queue was full: the rest of the PING waited in the USB FIFO.
+    hostlink_rx_held(&link, 1000 + PROTO_INTERBYTE_TIMEOUT_MS - 1);
+    hostlink_feed(&link, ping + 3, sizeof ping - 3,
+                  1000 + 2 * PROTO_INTERBYTE_TIMEOUT_MS - 2, on_packet, &log);
     CHECK(log.packets == 1 && log.last_type == PROTO_TYPE_PING);
 }
 
@@ -502,6 +507,7 @@ int main(void) {
     RUN_TEST(test_rx_budget_follows_queue_room);
     RUN_TEST(test_interbyte_timeout_resets_parser);
     RUN_TEST(test_interbyte_gap_under_timeout_keeps_parser);
+    RUN_TEST(test_held_reads_do_not_time_out);
     RUN_TEST(test_self_test_steps);
     return test_failures ? 1 : 0;
 }

@@ -121,17 +121,12 @@ static void flush_tx(void) {
     txq_drain(&link.tx, tud_cdc_write_available(), usb_write, NULL);
 }
 
-// Queues replies as whole items, which flush_tx writes as raw bytes.
-// hostlink_rx_budget keeps room for every one of them.
+// Queues the HELLO and PING replies as whole items, which flush_tx writes as
+// raw bytes, and applies the other packets.
 static void handle_packet(const proto_parser_t *p, void *ctx) {
     (void)ctx;
+    hostlink_reply(&link, p, refresh_hz);
     switch (p->type) {
-        case PROTO_TYPE_HELLO: {
-            uint8_t info[PROTO_LEN_INFO];
-            info_payload(info, refresh_hz);
-            hostlink_send(&link, PROTO_TYPE_INFO, info, sizeof info);
-            break;
-        }
         case PROTO_TYPE_FRAME:
             frame_watch_frame(&frames, now_ms());
             frame_from_rgb565(hub75_back_buffer(), p->payload);
@@ -144,9 +139,6 @@ static void handle_packet(const proto_parser_t *p, void *ctx) {
         case PROTO_TYPE_TIME_SYNC:
             time_sync_set(&clock_sync, p->payload, now_ms());
             break;
-        case PROTO_TYPE_PING:
-            hostlink_send(&link, PROTO_TYPE_PONG, NULL, 0);
-            break;
         default:
             break;
     }
@@ -158,6 +150,9 @@ static void poll_usb(void) {
     char chunk[RX_CHUNK];
     const size_t budget = hostlink_rx_budget(&link);
     if (budget == 0) {
+        if (tud_cdc_available() > 0) {
+            hostlink_rx_held(&link, now_ms());
+        }
         return;
     }
     const int n = stdio_usb.in_chars(
