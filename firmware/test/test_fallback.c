@@ -11,36 +11,12 @@
 #include "../src/fallback.h"
 #include "../src/font5x7.h"
 #include "../src/frame.h"
+#include "test_pixels.h"
 #include "test_runner.h"
 
-#define BLACK RGB(0, 0, 0)
-#define WHITE RGB(255, 255, 255)
 #define HMS(h, m) ((int32_t)(h) * 3600 + (int32_t)(m) * 60)
 
 static rgb_t buf[PANEL_H][PANEL_W];
-
-static int glyph_pixels(const font_t *font, const char *str) {
-    int n = 0;
-    for (; *str; str++) {
-        const glyph_t *g = font_glyph(font, *str);
-        for (int r = 0; g && r < font->height; r++) {
-            for (const char *p = g->rows[r]; *p; p++) {
-                n += *p == '#';
-            }
-        }
-    }
-    return n;
-}
-
-static int lit_count(void) {
-    int n = 0;
-    for (int y = 0; y < PANEL_H; y++) {
-        for (int x = 0; x < PANEL_W; x++) {
-            n += buf[y][x] != BLACK;
-        }
-    }
-    return n;
-}
 
 // Bounding box of the lit pixels in rows y0..y1.
 typedef struct {
@@ -91,6 +67,20 @@ static rgb_t first_lit(int y0, int y1) {
         }
     }
     return BLACK;
+}
+
+// Checks the text drawn in rows y0..y1: its top row at `top`, `font`'s full
+// height, centred, every pixel `colour`, and no glyph pixel clipped. Returns
+// its lit pixel count.
+static int check_text(int y0, int y1, int top, const font_t *font,
+                      const char *str, rgb_t colour) {
+    const box_t b = lit_box(y0, y1);
+    CHECK(b.top == top);
+    CHECK(b.bottom == top + font->height - 1);
+    CHECK(centred(b));
+    CHECK(all_colour(y0, y1, colour));
+    CHECK(b.n == glyph_pixels(font, str));
+    return b.n;
 }
 
 static int is_grey(rgb_t c) {
@@ -144,7 +134,7 @@ static void check_fits(const font_t *font, const char *str) {
     CHECK(w <= PANEL_W);
     memset(buf, 0, sizeof buf);
     draw_text(buf, (PANEL_W - w) / 2, 0, font, str, WHITE);
-    CHECK(lit_count() == glyph_pixels(font, str));
+    CHECK(lit_count(buf) == glyph_pixels(font, str));
 }
 
 static void test_widest_strings_fit(void) {
@@ -179,26 +169,16 @@ static void test_synced_layout(void) {
         char clock[6];
         fallback_format_time(clock, times[i], CLOCK_24H);
 
-        // The clock: white, centred, top row at y 1, glyphs unclipped.
-        const box_t c = lit_box(0, 8);
-        CHECK(c.top == 1);
-        CHECK(c.bottom == 7);
-        CHECK(centred(c));
-        CHECK(all_colour(0, 8, WHITE));
-        CHECK(c.n == glyph_pixels(&font_5x7, clock));
+        // The clock: white, centred, top row at y 1.
+        const int c = check_text(0, 8, 1, &font_5x7, clock, WHITE);
 
         // 'NO HOST': dim grey (about 25 %), centred, top row at y 10.
-        const box_t n = lit_box(9, PANEL_H - 1);
-        CHECK(n.top == 10);
-        CHECK(n.bottom == 14);
-        CHECK(centred(n));
         const rgb_t grey = first_lit(9, PANEL_H - 1);
         CHECK(is_grey(grey) && RGB_R(grey) >= 56 && RGB_R(grey) <= 72);
-        CHECK(all_colour(9, PANEL_H - 1, grey));
-        CHECK(n.n == glyph_pixels(&font_3x5, "NO HOST"));
+        const int n = check_text(9, PANEL_H - 1, 10, &font_3x5, "NO HOST", grey);
 
         // Nothing else is lit.
-        CHECK(lit_count() == c.n + n.n);
+        CHECK(lit_count(buf) == c + n);
     }
 }
 
@@ -218,26 +198,17 @@ static void test_unsynced_layout(void) {
         char temp[6];
         fallback_format_temp(temp, temps[i]);
 
-        // 'NO HOST': centred, top row at y 2.
-        const box_t n = lit_box(0, 7);
-        CHECK(n.top == 2);
-        CHECK(n.bottom == 6);
-        CHECK(centred(n));
-        const rgb_t level = fallback_breath_level(1234);
-        CHECK(all_colour(0, 7, RGB(level, level, level)));
-        CHECK(n.n == glyph_pixels(&font_3x5, "NO HOST"));
+        // 'NO HOST': at the breathing level, centred, top row at y 2.
+        const uint8_t level = fallback_breath_level(1234);
+        const int n = check_text(0, 7, 2, &font_3x5, "NO HOST",
+                                 RGB(level, level, level));
 
         // The temperature: dim white, centred, top row at y 8.
-        const box_t t = lit_box(8, PANEL_H - 1);
-        CHECK(t.top == 8);
-        CHECK(t.bottom == 14);
-        CHECK(centred(t));
         const rgb_t dim = first_lit(8, PANEL_H - 1);
         CHECK(is_grey(dim) && dim != BLACK && dim != WHITE);
-        CHECK(all_colour(8, PANEL_H - 1, dim));
-        CHECK(t.n == glyph_pixels(&font_5x7, temp));
+        const int t = check_text(8, PANEL_H - 1, 8, &font_5x7, temp, dim);
 
-        CHECK(lit_count() == n.n + t.n);
+        CHECK(lit_count(buf) == n + t);
     }
 }
 

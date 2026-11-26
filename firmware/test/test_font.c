@@ -4,38 +4,12 @@
 #include "../src/config.h"
 #include "../src/font5x7.h"
 #include "../src/frame.h"
+#include "test_pixels.h"
 #include "test_runner.h"
-
-#define BLACK RGB(0, 0, 0)
-#define WHITE RGB(255, 255, 255)
 
 static rgb_t buf[PANEL_H][PANEL_W];
 
 static void clear(void) { memset(buf, 0, sizeof buf); }
-
-static int lit_count(void) {
-    int n = 0;
-    for (int y = 0; y < PANEL_H; y++) {
-        for (int x = 0; x < PANEL_W; x++) {
-            n += buf[y][x] != BLACK;
-        }
-    }
-    return n;
-}
-
-// Lit pixels in the glyphs of `str`, counted from the font data.
-static int glyph_pixels(const font_t *font, const char *str) {
-    int n = 0;
-    for (; *str; str++) {
-        const glyph_t *g = font_glyph(font, *str);
-        for (int r = 0; g && r < font->height; r++) {
-            for (const char *p = g->rows[r]; *p; p++) {
-                n += *p == '#';
-            }
-        }
-    }
-    return n;
-}
 
 static const char needed[] = "0123456789:- ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -135,14 +109,14 @@ static void test_draw_text_never_writes_out_of_bounds(void) {
     // A long string at x 0 fills the visible part and is clipped.
     clear();
     draw_text(buf, 0, 0, &font_5x7, long_str, WHITE);
-    CHECK(lit_count() > 0);
-    CHECK(lit_count() < glyph_pixels(&font_5x7, long_str));
+    CHECK(lit_count(buf) > 0);
+    CHECK(lit_count(buf) < glyph_pixels(&font_5x7, long_str));
 }
 
 static void test_draw_text_unknown_char_draws_nothing(void) {
     clear();
     draw_text(buf, 0, 0, &font_5x7, "?", WHITE);
-    CHECK(lit_count() == 0);
+    CHECK(lit_count(buf) == 0);
 }
 
 int main(void) {
