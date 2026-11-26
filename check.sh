@@ -28,8 +28,14 @@ echo "== [3/5] strict ARM compile of the SDK-free fallback and font sources"
 # The UF2 target does not build these files yet, so compile them here with
 # the warnings that firmware/CMakeLists.txt sets on the firmware sources.
 # Only fallback.c reads CLOCK_24H, so it is compiled in both clock formats.
+# Uses the ARM compiler that CMake selected for the UF2 build in step 2.
+arm_gcc="$(sed -n 's/^CMAKE_C_COMPILER:[A-Z]*=//p' firmware/build/CMakeCache.txt)"
+if [[ -z "$arm_gcc" ]]; then
+    echo "no CMAKE_C_COMPILER in firmware/build/CMakeCache.txt" >&2
+    exit 1
+fi
 arm_cc() {
-    arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -std=c11 -Wall -Wextra -Werror \
+    "$arm_gcc" -mcpu=cortex-m33 -mthumb -std=c11 -Wall -Wextra -Werror \
         -O2 -Ifirmware/src "$@" -o /dev/null
 }
 arm_cc -c firmware/src/font5x7.c
