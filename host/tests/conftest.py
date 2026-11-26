@@ -1,0 +1,135 @@
+"""Fakes for the serial link: an injected clock and a simulated board."""
+
+import struct
+from types import SimpleNamespace
+
+import pytest
+from matrixd import protocol
+
+HOST_LENS = {
+    protocol.TYPE_HELLO,
+    protocol.TYPE_FRAME,
+    protocol.TYPE_BRIGHTNESS,
+    protocol.TYPE_TIME_SYNC,
+    protocol.TYPE_PING,
+}
+
+
+class FakeClock:
+    """Time moves only when something sleeps or waits on the fake port."""
+
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def port_info(device, vid=0x2E8A, pid=0x0009, product="matrix_fw"):
+    return SimpleNamespace(device=device, vid=vid, pid=pid, product=product)
+
+
+class FakePort:
+    def __init__(self, board):
+        self.board = board
+        self.rx = bytearray(board.stale)
+        self.closed = False
+
+    @property
+    def in_waiting(self):
+        self.board.check()
+        return len(self.rx)
+
+    def reset_input_buffer(self):
+        self.board.check()
+        self.rx.clear()
+
+    def read(self, size):
+        self.board.check()
+        if not self.rx:
+            self.board.clock.sleep(0.05)  # the read timeout
+        data = bytes(self.rx[:size])
+        del self.rx[:size]
+        return data
+
+    def write(self, data):
+        self.board.check()
+        type_, length = struct.unpack_from("<BH", data, 2)
+        assert type_ in HOST_LENS
+        payload = data[protocol.HEADER_LEN : protocol.HEADER_LEN + length]
+        assert data == protocol.encode(type_, payload)
+        self.board.packets.append((self.board.clock(), type_, payload))
+        if type_ == protocol.TYPE_HELLO:
+            self.rx += self.board.before_info
+            if self.board.answers:
+                self.rx += self.board.info()
+        return len(data)
+
+    def close(self):
+        self.closed = True
+
+
+class FakeBoard:
+    """The device side: records what the host writes and answers HELLO."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.width = 32
+        self.height = 16
+        self.answers = True
+        self.plugged = True
+        self.broken = False  # the open port raises, as after an unplug
+        self.stale = b""  # waiting in the input buffer at open
+        self.before_info = b""  # arrives after HELLO, ahead of INFO
+        self.packets = []
+        self.opened = []
+        self.ports = []
+
+    def info(self):
+        payload = struct.pack("<BHHBBH", 1, self.width, self.height, 0, 1, 200)
+        return protocol.encode(protocol.TYPE_INFO, payload)
+
+    def check(self):
+        if self.broken or not self.plugged:
+            raise OSError("device disconnected")
+
+    def list_ports(self):
+        return [port_info("/dev/fake0")] if self.plugged else []
+
+    def open_port(self, device):
+        if not self.plugged:
+            raise OSError("no such device")
+        self.broken = False
+        self.opened.append(device)
+        self.ports.append(FakePort(self))
+        return self.ports[-1]
+
+    def reply(self, data):
+        self.ports[-1].rx += data
+
+    def types(self):
+        return [type_ for _, type_, _ in self.packets]
+
+    def payloads(self, wanted):
+        return [payload for _, type_, payload in self.packets if type_ == wanted]
+
+    def times(self, wanted):
+        return [when for when, type_, _ in self.packets if type_ == wanted]
+
+
+@pytest.fixture
+def clock():
+    return FakeClock()
+
+
+@pytest.fixture
+def board(clock):
+    return FakeBoard(clock)
+
+
+@pytest.fixture
+def make_port_info():
+    return port_info

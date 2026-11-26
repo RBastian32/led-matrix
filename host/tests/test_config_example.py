@@ -8,6 +8,7 @@ EXPECTED = {
     "fps": 10,
     "brightness": 40,
     "control_port": 7337,
+    "panel": {"width": 32, "height": 16},
     "favorites": {"nfl_team": "OWNER_FILL_ME"},
     "location": {"lat": 0.0, "lon": 0.0, "units": "imperial"},
     "quiet_hours": {"start": "23:00", "end": "07:30", "brightness": 8},

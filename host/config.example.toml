@@ -3,6 +3,10 @@ fps = 10
 brightness = 40
 control_port = 7337
 
+[panel]                      # must match the firmware's PANEL_W and PANEL_H
+width = 32
+height = 16
+
 [favorites]
 nfl_team = "OWNER_FILL_ME"   # ESPN abbreviation, e.g. "CHI"
 

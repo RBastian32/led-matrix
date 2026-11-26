@@ -2,6 +2,38 @@
 
 import argparse
 import sys
+import time
+import tomllib
+from pathlib import Path
+
+from serial.tools import list_ports as serial_list_ports
+
+from matrixd import protocol
+from matrixd.patterns import PATTERNS
+from matrixd.transport import Transport, find_port, is_matrix, open_serial
+
+DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.example.toml"
+
+
+def _positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
+def _positive_float(text: str) -> float:
+    value = float(text)
+    if not value > 0:
+        raise argparse.ArgumentTypeError("must be more than 0")
+    return value
+
+
+def _percent(text: str) -> int:
+    value = int(text)
+    if not 0 <= value <= 100:
+        raise argparse.ArgumentTypeError("must be 0 to 100")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -16,17 +48,125 @@ def build_parser() -> argparse.ArgumentParser:
     sim.add_argument("--out", help="directory for a PNG sequence")
 
     send_test = sub.add_parser("send-test", help="send a test pattern")
-    send_test.add_argument("pattern", help="bars | gradient | grid | text")
+    send_test.add_argument(
+        "pattern",
+        choices=[*PATTERNS, "text"],
+        help="animated pattern ('text' is not implemented yet)",
+    )
     send_test.add_argument("text", nargs="?", help="message for the text pattern")
+    send_test.add_argument(
+        "--fps", type=_positive_int, default=10, help="frames per second (default 10)"
+    )
+    send_test.add_argument(
+        "--seconds", type=_positive_float, default=10, help="run time (default 10)"
+    )
+    send_test.add_argument(
+        "--brightness", type=_percent, help="set the brightness, 0-100 percent"
+    )
 
-    sub.add_parser("list-ports", help="list serial ports")
+    ports = sub.add_parser("list-ports", help="list serial ports")
+    for command in (send_test, ports):
+        command.add_argument(
+            "--config", default=DEFAULT_CONFIG, help="path to the config TOML"
+        )
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def load_config(path: str | Path) -> tuple[str, int, int]:
+    """(serial_port, panel width, panel height); ValueError if unusable."""
+    try:
+        with open(path, "rb") as f:
+            config = tomllib.load(f)
+        width, height = config["panel"]["width"], config["panel"]["height"]
+    except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError) as error:
+        raise ValueError(f"bad config {path}: {error!r}") from error
+    # FRAME's length field is a u16.
+    if not (
+        type(width) is int
+        and type(height) is int
+        and width > 0
+        and height > 0
+        and protocol.frame_len(width, height) <= 0xFFFF
+    ):
+        raise ValueError(f"bad config {path}: bad [panel] size")
+    return config.get("serial_port", "auto"), width, height
+
+
+def list_ports_command(serial_port: str, list_ports) -> int:
+    ports = sorted(list_ports(), key=lambda p: p.device)
+    if not ports:
+        print("no serial ports found")
+        return 0
+    chosen = find_port(serial_port, lambda: ports)
+    for p in ports:
+        usb_id = f"{p.vid:04x}:{p.pid:04x}" if p.vid is not None else "----:----"
+        matrix = p.device == chosen or (serial_port == "auto" and is_matrix(p))
+        mark = "  <- matrix" if matrix else ""
+        print(f"{p.device}  {usb_id}  {p.product or '-'}{mark}")
+    return 0
+
+
+def send_test_command(
+    args: argparse.Namespace, link: Transport, width: int, height: int, clock, sleep
+) -> int:
+    """Streams the pattern for args.seconds, then prints the summary."""
+    pattern = PATTERNS[args.pattern]
+    period = 1 / args.fps
+    end = clock() + args.seconds
+    next_tick = clock()
+    frame = sent = 0
+    try:
+        # Half a period of margin: float error must not add a last frame.
+        while clock() < end - period / 2:
+            link.poll()
+            payload = protocol.pack_frame(pattern(width, height, frame))
+            sent += link.send_frame(payload, period)
+            frame += 1
+            next_tick += period
+            delay = next_tick - clock()
+            if delay > 0:
+                sleep(delay)
+            else:
+                next_tick = clock()  # Fell behind: do not burst to catch up.
+        link.read()  # A NAK for the last frames.
+    except KeyboardInterrupt:
+        pass
+    finally:
+        link.close()
+    print(f"sent {sent} frames, {link.naks} NAKs, {link.reconnects} reconnects")
+    return 0
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    clock=time.monotonic,
+    sleep=time.sleep,
+    list_ports=serial_list_ports.comports,
+    open_port=open_serial,
+) -> int:
     args = build_parser().parse_args(argv)
-    print(f"matrixd {args.command}: not implemented yet", file=sys.stderr)
-    return 2
+    if args.command in ("run", "sim") or getattr(args, "pattern", None) == "text":
+        print(f"matrixd {args.command}: not implemented yet", file=sys.stderr)
+        return 2
+    try:
+        serial_port, width, height = load_config(args.config)
+    except ValueError as error:
+        print(f"matrixd: {error}", file=sys.stderr)
+        return 2
+    if args.command == "list-ports":
+        return list_ports_command(serial_port, list_ports)
+    link = Transport(
+        width,
+        height,
+        serial_port,
+        args.brightness,
+        clock=clock,
+        list_ports=list_ports,
+        open_port=open_port,
+        log=lambda message: print(message, file=sys.stderr),
+    )
+    return send_test_command(args, link, width, height, clock, sleep)
 
 
 if __name__ == "__main__":
