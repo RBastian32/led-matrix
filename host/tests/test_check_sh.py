@@ -15,7 +15,6 @@ STUB_CMAKE = """#!/bin/sh
 if [ "$1" = --build ]; then
     echo uf2 > "$2/matrix_fw.uf2"
 else
-    mkdir -p firmware/build
     echo "PICO_BOARD:STRING=$STUB_BOARD" > firmware/build/CMakeCache.txt
 fi
 """
