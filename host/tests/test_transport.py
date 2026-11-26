@@ -1,4 +1,5 @@
 import itertools
+import math
 import struct
 
 import pytest
@@ -277,14 +278,14 @@ def test_an_expired_deadline_holds_back_the_time_sync(board, clock, make_transpo
     assert len(board.payloads(protocol.TYPE_TIME_SYNC)) == 2
 
 
-@pytest.mark.parametrize("later", [None, 60.0], ids=["removed", "extended"])
+@pytest.mark.parametrize("later", [math.inf, 60.0], ids=["removed", "extended"])
 def test_a_later_deadline_restores_the_normal_write_timeout(
     board, clock, make_transport, later
 ):
     link = make_transport()
     link.poll(clock() + 0.5)
     assert board.ports[0].write_timeout < WRITE_TIMEOUT_S
-    link.poll(*(() if later is None else (clock() + later,)))
+    link.poll(clock() + later)
     assert link.send_frame(FRAME_A) is True
     assert board.ports[0].write_timeout == WRITE_TIMEOUT_S
     assert link.connected

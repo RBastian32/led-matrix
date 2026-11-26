@@ -122,7 +122,8 @@ class Transport:
         """Connects when due; when connected, reads and re-sends TIME_SYNC.
 
         `deadline` on the clock bounds the wait for INFO, and the writes of
-        this call and of later send_frame calls; none starts after it.
+        this call and of later send_frame calls; none starts after it, apart
+        from the limitation noted in _write.
         """
         self._deadline = deadline
         if self._port is None:
