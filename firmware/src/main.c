@@ -57,10 +57,14 @@ __attribute__((format(printf, 1, 2))) static void debug_text(const char *fmt,
     va_start(ap, fmt);
     const int n = vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
-    if (n > 0) {
-        txq_push(&link.tx, (const uint8_t *)line,
-                 n > TXQ_ITEM_MAX ? TXQ_ITEM_MAX : (size_t)n);
+    if (n <= 0) {
+        return;
     }
+    if (n > TXQ_ITEM_MAX) {
+        line[TXQ_ITEM_MAX - 1] = '\n';  // A cut line still ends its line.
+    }
+    txq_push(&link.tx, (const uint8_t *)line,
+             n > TXQ_ITEM_MAX ? TXQ_ITEM_MAX : (size_t)n);
 }
 
 // Prints the version banner once every BANNER_MS: USB stdio drops writes
@@ -108,22 +112,20 @@ static void send_packet(uint8_t type, const uint8_t *payload, uint16_t len) {
     txq_push(&link.tx, pkt, n);
 }
 
+static void usb_write(const uint8_t *data, size_t n, void *ctx) {
+    (void)ctx;
+    stdio_usb.out_chars((const char *)data, (int)n);
+}
+
 // Writes every queued item that fits whole into the USB FIFO, as raw bytes
 // without CRLF translation; the rest waits for the next pass, so core0 never
 // blocks on a slow host. Core0 is the only writer, and the IRQ that sends the
 // FIFO only frees space, so each write fits.
 static void flush_tx(void) {
-    if (!stdio_usb_connected()) {
+    if (link.tx.count == 0 || !link.connected) {
         return;
     }
-    size_t room = tud_cdc_write_available();
-    const uint8_t *data;
-    size_t n;
-    while ((n = txq_next(&link.tx, room, &data)) > 0) {
-        stdio_usb.out_chars((const char *)data, (int)n);
-        txq_pop(&link.tx);
-        room -= n;
-    }
+    txq_drain(&link.tx, tud_cdc_write_available(), usb_write, NULL);
 }
 
 static void handle_packet(const proto_parser_t *p) {
@@ -190,16 +192,51 @@ static void draw_fallback(uint64_t now) {
 // Shows boot self-test step `step` (SPEC §4.6): solid red, green, blue,
 // white, then the gradient.
 static void draw_self_test(int step) {
-    static const rgb_t solids[] = {RGB(255, 0, 0), RGB(0, 255, 0),
-                                   RGB(0, 0, 255), RGB(255, 255, 255)};
-    _Static_assert(sizeof solids / sizeof solids[0] + 1 == SELF_TEST_STEPS,
-                   "Self-test steps: the solids, then the gradient");
-    if (step < (int)(sizeof solids / sizeof solids[0])) {
+    static const rgb_t solids[SELF_TEST_STEPS - 1] = {
+        RGB(255, 0, 0), RGB(0, 255, 0), RGB(0, 0, 255), RGB(255, 255, 255)};
+    if (step < SELF_TEST_STEPS - 1) {
         pattern_solid(hub75_back_buffer(), solids[step]);
     } else {
         pattern_gradient(hub75_back_buffer());
     }
     hub75_swap();
+}
+
+// Shows the self-test step that is due now, for a self-test that started at
+// `start_ms`. Returns false once the self-test is over, and from then on does
+// nothing.
+static bool run_self_test(uint64_t start_ms) {
+    static bool over;
+    static int shown = SELF_TEST_DONE;
+    if (over) {
+        return false;
+    }
+    const int step = self_test_step_at(now_ms() - start_ms);
+    if (step == SELF_TEST_DONE) {
+        over = true;
+        return false;
+    }
+    if (step != shown) {
+        draw_self_test(step);
+        shown = step;
+    }
+    return true;
+}
+
+// Reads USB, and redraws the fallback screen when no FRAME has arrived for
+// FALLBACK_TIMEOUT_MS.
+static void run_host(void) {
+    // The fallback screen shows from the self-test until the first FRAME.
+    static absolute_time_t next_redraw;  // nil: the first redraw is at once
+    poll_usb();
+    // Read after poll_usb, so it is never older than a FRAME's time.
+    const uint64_t now = now_ms();
+    if (frame_watch_fallback(&frames, now) && time_reached(next_redraw)) {
+        draw_fallback(now);
+        // Not every_ms: after a run of FRAMEs, a drift-free deadline would be
+        // far in the past and redraw back to back to catch up.
+        next_redraw = make_timeout_time_ms(FALLBACK_REDRAW_MS);
+    }
 }
 
 int main(void) {
@@ -222,32 +259,13 @@ int main(void) {
     watchdog_enable(WATCHDOG_TIMEOUT_MS, true);
 
     // The self-test runs first, inside this loop so that only the loop feeds
-    // the watchdog. Then the fallback screen shows until the first FRAME.
+    // the watchdog. USB input waits in the USB FIFO until it is over.
     const uint64_t boot_ms = now_ms();
-    int self_test_shown = SELF_TEST_DONE;
-    absolute_time_t next_redraw = get_absolute_time();
     while (true) {
         watchdog_update();
         hostlink_set_connected(&link, stdio_usb_connected());
-        const int step = self_test_step_at(now_ms() - boot_ms);
-        if (step != SELF_TEST_DONE) {
-            // USB input waits in the USB FIFO until the self-test is over.
-            if (step != self_test_shown) {
-                draw_self_test(step);
-                self_test_shown = step;
-            }
-        } else {
-            poll_usb();
-            // Read after poll_usb, so it is never older than a FRAME's time.
-            const uint64_t now = now_ms();
-            if (frame_watch_fallback(&frames, now) &&
-                time_reached(next_redraw)) {
-                draw_fallback(now);
-                // Not every_ms: after a run of FRAMEs, a drift-free deadline
-                // would be far in the past and redraw back to back to catch
-                // up.
-                next_redraw = make_timeout_time_ms(FALLBACK_REDRAW_MS);
-            }
+        if (!run_self_test(boot_ms)) {
+            run_host();
         }
         print_banner();
         log_refresh_rate();

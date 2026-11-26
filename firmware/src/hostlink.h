@@ -88,12 +88,13 @@ void txq_init(txq_t *q);
 // nothing when the queue is full or `n` is out of range.
 bool txq_push(txq_t *q, const uint8_t *data, size_t n);
 
-// The oldest item, if it fits into `room` bytes: sets `*data` and returns its
-// length. Returns 0 when the queue is empty or the item does not fit yet.
-size_t txq_next(const txq_t *q, size_t room, const uint8_t **data);
+// Writes one queued item; `ctx` is the pointer given to txq_drain.
+typedef void (*txq_write_fn)(const uint8_t *data, size_t n, void *ctx);
 
-// Drops the oldest item, after the caller wrote it; needs a queued item.
-void txq_pop(txq_t *q);
+// Writes the oldest items, in order, while each fits whole into what is left
+// of `room` bytes, and drops them from the queue. The first item that does
+// not fit waits, with everything behind it. Returns the bytes written.
+size_t txq_drain(txq_t *q, size_t room, txq_write_fn write, void *ctx);
 
 // The receive and send state of one USB CDC session. A session starts when
 // the host opens the port and ends when it closes it.

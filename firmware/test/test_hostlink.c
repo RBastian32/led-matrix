@@ -232,27 +232,29 @@ static void test_session_unchanged_keeps_parser(void) {
     CHECK(link.parser.type == PROTO_TYPE_PING);
 }
 
+// A txq_write_fn that appends to the buffer at `*ctx`.
+static void append(const uint8_t *data, size_t n, void *ctx) {
+    uint8_t **out = ctx;
+    memcpy(*out, data, n);
+    *out += n;
+}
+
+// Drains `q` with `room` bytes of USB FIFO space into `out`; returns the bytes
+// written.
+static size_t drain(txq_t *q, size_t room, uint8_t *out) {
+    uint8_t *end = out;
+    const size_t n = txq_drain(q, room, append, &end);
+    CHECK((size_t)(end - out) == n);
+    return n;
+}
+
 static void test_session_clears_tx_queue(void) {
     hostlink_init(&link);
     const uint8_t msg[] = "stale\n";
     CHECK(txq_push(&link.tx, msg, sizeof msg - 1));
     hostlink_set_connected(&link, true);
-    const uint8_t *d;
-    CHECK(txq_next(&link.tx, TXQ_ITEM_MAX, &d) == 0);
-}
-
-// Drains `q` with `room` bytes of USB FIFO space, the way the core0 loop does,
-// and appends what it writes to `out`; returns the number of bytes written.
-static size_t drain(txq_t *q, size_t room, uint8_t *out) {
-    size_t total = 0, n;
-    const uint8_t *d;
-    while ((n = txq_next(q, room, &d)) > 0) {
-        memcpy(out + total, d, n);
-        total += n;
-        room -= n;
-        txq_pop(q);
-    }
-    return total;
+    uint8_t out[TXQ_ITEM_MAX];
+    CHECK(drain(&link.tx, TXQ_ITEM_MAX, out) == 0);
 }
 
 static void test_txq_partial_space_waits_for_whole_reply(void) {
@@ -273,8 +275,7 @@ static void test_txq_partial_space_waits_for_whole_reply(void) {
     // The text follows the complete reply, never inside it.
     CHECK(drain(&q, TXQ_ITEM_MAX, out) == sizeof text - 1);
     CHECK(memcmp(out, text, sizeof text - 1) == 0);
-    const uint8_t *d;
-    CHECK(txq_next(&q, TXQ_ITEM_MAX, &d) == 0);
+    CHECK(drain(&q, TXQ_ITEM_MAX, out) == 0);
 }
 
 static void test_txq_drains_in_order(void) {
@@ -313,8 +314,8 @@ static void test_txq_rejects_bad_sizes(void) {
     CHECK(!txq_push(&q, big, sizeof big));
     CHECK(!txq_push(&q, big, 0));
     CHECK(txq_push(&q, big, TXQ_ITEM_MAX));
-    const uint8_t *d;
-    CHECK(txq_next(&q, TXQ_ITEM_MAX, &d) == TXQ_ITEM_MAX);
+    uint8_t out[TXQ_ITEM_MAX];
+    CHECK(drain(&q, TXQ_ITEM_MAX, out) == TXQ_ITEM_MAX);
 }
 
 static void test_self_test_steps(void) {

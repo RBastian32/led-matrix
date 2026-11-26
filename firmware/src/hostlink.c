@@ -85,30 +85,31 @@ bool txq_push(txq_t *q, const uint8_t *data, size_t n) {
     return true;
 }
 
-size_t txq_next(const txq_t *q, size_t room, const uint8_t **data) {
-    if (q->count == 0 || q->len[q->head] > room) {
-        return 0;
+size_t txq_drain(txq_t *q, size_t room, txq_write_fn write, void *ctx) {
+    size_t total = 0;
+    while (q->count > 0 && q->len[q->head] <= room - total) {
+        write(q->data[q->head], q->len[q->head], ctx);
+        total += q->len[q->head];
+        q->head = (uint8_t)((q->head + 1) % TXQ_ITEMS);
+        q->count--;
     }
-    *data = q->data[q->head];
-    return q->len[q->head];
+    return total;
 }
 
-void txq_pop(txq_t *q) {
-    q->head = (uint8_t)((q->head + 1) % TXQ_ITEMS);
-    q->count--;
+// Starts a session: no partial packet, nothing queued.
+static void session_reset(hostlink_t *l, bool connected) {
+    proto_init(&l->parser);
+    txq_init(&l->tx);
+    l->connected = connected;
 }
 
 void hostlink_init(hostlink_t *l) {
-    proto_init(&l->parser);
-    txq_init(&l->tx);
-    l->connected = false;
+    session_reset(l, false);
 }
 
 void hostlink_set_connected(hostlink_t *l, bool connected) {
     if (connected != l->connected) {
-        proto_init(&l->parser);
-        txq_init(&l->tx);
-        l->connected = connected;
+        session_reset(l, connected);
     }
 }
 
