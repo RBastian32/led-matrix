@@ -113,9 +113,9 @@ def test_golden_hbar_clipped(golden):
 # sparkline
 
 
-def spark(series, w=6, h=4):
-    image = new_canvas(w, h)
-    sparkline(image, 0, 0, w, h, series, WHITE)
+def spark(series, w=6):
+    image = new_canvas(w, 4)
+    sparkline(image, 0, 0, w, 4, series, WHITE)
     return image
 
 
@@ -191,15 +191,15 @@ def test_golden_sparkline(golden):
 LONG = "Hello, world"
 
 
-def scrolled(marquee, elapsed, size=(32, 16)):
-    image = new_canvas(*size)
+def scrolled(marquee, elapsed):
+    image = new_canvas(32, 16)
     marquee.draw(image, elapsed)
     return image
 
 
-def plain(x, y, s, size=(32, 16), font=NORMAL, color=WHITE):
-    image = new_canvas(*size)
-    text(image, x, y, s, font, color)
+def plain(x, y, s):
+    image = new_canvas(32, 16)
+    text(image, x, y, s, NORMAL, WHITE)
     return image
 
 
@@ -274,9 +274,9 @@ def test_golden_scroll_text(golden, elapsed):
 # icons
 
 
-def drawn_icon(name, color=WHITE):
+def drawn_icon(name):
     image = new_canvas(8, 8)
-    icon(image, 0, 0, name, color)
+    icon(image, 0, 0, name, WHITE)
     return image
 
 

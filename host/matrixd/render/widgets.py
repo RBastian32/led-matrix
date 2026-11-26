@@ -47,8 +47,10 @@ def sparkline(
     """
     if w <= 0 or h <= 0:
         return
-    shown = list(series)[-w:]
-    finite = [v for v in shown if v is not None and math.isfinite(v)]
+    shown = [
+        v if v is not None and math.isfinite(v) else None for v in list(series)[-w:]
+    ]
+    finite = [v for v in shown if v is not None]
     if not finite:
         return
     # Halved so that the span of huge values does not overflow.
@@ -57,7 +59,7 @@ def sparkline(
     draw = ImageDraw.Draw(canvas)
     previous = None
     for column, value in enumerate(shown, start=x + w - len(shown)):
-        if value is None or not math.isfinite(value):
+        if value is None:
             previous = None
             continue
         if span:
