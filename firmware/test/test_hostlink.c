@@ -246,10 +246,11 @@ static void test_session_unchanged_keeps_parser(void) {
 }
 
 // A txq_write_fn that appends to the buffer at `*ctx`.
-static void append(const uint8_t *data, size_t n, void *ctx) {
+static size_t append(const uint8_t *data, size_t n, void *ctx) {
     uint8_t **out = ctx;
     memcpy(*out, data, n);
     *out += n;
+    return n;
 }
 
 // Drains `q` with `room` bytes of USB FIFO space into `out`; returns the bytes
@@ -655,6 +656,73 @@ static void test_suspend_preserves_parser_and_queue(void) {
     CHECK(count_packets(out, sent, PROTO_TYPE_PONG) == 2);
 }
 
+// A transport that takes at most `room` more bytes: 0 refuses the write.
+typedef struct {
+    size_t room;
+    size_t len;
+    uint8_t data[2 * TXQ_ITEM_MAX];
+} transport_t;
+
+static size_t transport_write(const uint8_t *data, size_t n, void *ctx) {
+    transport_t *t = ctx;
+    const size_t taken = n < t->room ? n : t->room;
+    memcpy(t->data + t->len, data, taken);
+    t->len += taken;
+    t->room -= taken;
+    return taken;
+}
+
+static void test_refused_write_sends_after_resume(void) {
+    hostlink_init(&link);
+    hostlink_set_session(&link, 1, true);
+    CHECK(hostlink_send(&link, PROTO_TYPE_PONG, NULL, 0));
+    uint8_t pong[PROTO_HEADER_LEN + PROTO_CRC_LEN];
+    proto_encode(PROTO_TYPE_PONG, NULL, 0, pong);
+
+    // USB suspends after the loop saw it connected: the write is refused.
+    transport_t t = {0};
+    CHECK(txq_drain(&link.tx, TXQ_ITEM_MAX, transport_write, &t) == 0);
+    CHECK(link.tx.count == 1);
+
+    // Suspend and resume in the same DTR session.
+    hostlink_set_session(&link, 1, false);
+    hostlink_set_session(&link, 1, true);
+    t.room = sizeof t.data;
+    CHECK(txq_drain(&link.tx, TXQ_ITEM_MAX, transport_write, &t) ==
+          sizeof pong);
+    CHECK(t.len == sizeof pong && memcmp(t.data, pong, sizeof pong) == 0);
+    CHECK(link.tx.count == 0);
+}
+
+static void test_partial_write_keeps_unsent_bytes(void) {
+    txq_t q;
+    txq_init(&q);
+    CHECK(txq_push(&q, (const uint8_t *)"abcde", 5));
+    CHECK(txq_push(&q, (const uint8_t *)"fg", 2));
+    transport_t t = {.room = 2};
+    CHECK(txq_drain(&q, TXQ_ITEM_MAX, transport_write, &t) == 2);
+    CHECK(q.count == 2);
+    // Only the unsent rest needs room, and it goes before the next item.
+    t.room = sizeof t.data - t.len;
+    CHECK(txq_drain(&q, 3, transport_write, &t) == 3);
+    CHECK(q.count == 1);
+    CHECK(txq_drain(&q, TXQ_ITEM_MAX, transport_write, &t) == 2);
+    CHECK(t.len == 7 && memcmp(t.data, "abcdefg", 7) == 0);
+}
+
+static void test_new_session_drops_partly_sent_item(void) {
+    hostlink_init(&link);
+    hostlink_set_session(&link, 1, true);
+    CHECK(txq_push(&link.tx, (const uint8_t *)"abcde", 5));
+    transport_t t = {.room = 2};
+    CHECK(txq_drain(&link.tx, TXQ_ITEM_MAX, transport_write, &t) == 2);
+    hostlink_set_session(&link, 2, true);
+    CHECK(txq_push(&link.tx, (const uint8_t *)"xyz", 3));
+    uint8_t out[TXQ_ITEM_MAX];
+    CHECK(drain(&link.tx, TXQ_ITEM_MAX, out) == 3);
+    CHECK(memcmp(out, "xyz", 3) == 0);
+}
+
 static void test_self_test_steps(void) {
     CHECK(self_test_step_at(0) == 0);
     CHECK(self_test_step_at(199) == 0);
@@ -700,6 +768,9 @@ int main(void) {
     RUN_TEST(test_dtr_edges_count_sessions);
     RUN_TEST(test_usb_reset_ends_session);
     RUN_TEST(test_suspend_preserves_parser_and_queue);
+    RUN_TEST(test_refused_write_sends_after_resume);
+    RUN_TEST(test_partial_write_keeps_unsent_bytes);
+    RUN_TEST(test_new_session_drops_partly_sent_item);
     RUN_TEST(test_self_test_steps);
     return test_failures ? 1 : 0;
 }

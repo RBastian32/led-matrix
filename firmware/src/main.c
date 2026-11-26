@@ -13,7 +13,6 @@
 #include "hostlink.h"
 #include "hub75.h"
 #include "patterns.h"
-#include "pico/stdio/driver.h"
 #include "pico/stdio_usb.h"
 #include "pico/stdlib.h"
 #include "protocol.h"
@@ -107,20 +106,32 @@ static void log_refresh_rate(void) {
     last_count = count;
 }
 
-static void usb_write(const uint8_t *data, size_t n, void *ctx) {
+// Puts raw bytes into the USB TX FIFO and returns how many it took: none
+// while the port is closed or USB is suspended. The USB IRQ is held off, as
+// in usb_read.
+static size_t usb_write(const uint8_t *data, size_t n, void *ctx) {
     (void)ctx;
-    stdio_usb.out_chars((const char *)data, (int)n);
+    size_t taken = 0;
+    const uint32_t irq = save_and_disable_interrupts();
+    if (tud_cdc_connected()) {
+        taken = tud_cdc_write(data, (uint32_t)n);
+    }
+    restore_interrupts(irq);
+    return taken;
 }
 
 // Writes every queued item that fits whole into the USB FIFO, as raw bytes
 // without CRLF translation; the rest waits for the next pass, so core0 never
-// blocks on a slow host. Core0 is the only writer, and the IRQ that sends the
-// FIFO only frees space, so each write fits.
+// blocks on a slow host. Then starts sending what the FIFO holds, including
+// bytes that a suspend left there.
 static void flush_tx(void) {
-    if (link.tx.count == 0 || !link.connected) {
+    if (!link.connected) {
         return;
     }
     txq_drain(&link.tx, tud_cdc_write_available(), usb_write, NULL);
+    const uint32_t irq = save_and_disable_interrupts();
+    tud_cdc_write_flush();
+    restore_interrupts(irq);
 }
 
 // Queues the HELLO and PING replies as whole items, which flush_tx writes as

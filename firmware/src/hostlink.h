@@ -63,8 +63,9 @@ void frame_from_rgb565(rgb_t buf[PANEL_H][PANEL_W],
 void info_payload(uint8_t out[PROTO_LEN_INFO], uint16_t refresh_hz);
 
 // Queue of whole USB writes (replies and debug lines). An item goes to the
-// USB FIFO only when all of it fits, so a reply is never cut short and debug
-// text never lands inside one, and core0 never waits for the host.
+// USB FIFO only when all of it fits, and leaves the queue only once the
+// transport has taken all of it, so a reply is never cut short or lost and
+// debug text never lands inside one, and core0 never waits for the host.
 // TXQ_ITEM_MAX and TXQ_ITEMS are in config.h.
 
 typedef struct {
@@ -72,6 +73,7 @@ typedef struct {
     uint8_t len[TXQ_ITEMS];
     uint8_t head;   // Oldest item.
     uint8_t count;  // Items queued.
+    uint8_t sent;   // Bytes of the oldest item that the transport has taken.
 } txq_t;
 
 _Static_assert(PROTO_HEADER_LEN + PROTO_LEN_INFO + PROTO_CRC_LEN <=
@@ -85,12 +87,15 @@ void txq_init(txq_t *q);
 // nothing when the queue is full or `n` is out of range.
 bool txq_push(txq_t *q, const uint8_t *data, size_t n);
 
-// Writes one queued item; `ctx` is the pointer given to txq_drain.
-typedef void (*txq_write_fn)(const uint8_t *data, size_t n, void *ctx);
+// Writes the `n` bytes of a queued item and returns how many of them the
+// transport took (0 to `n`); `ctx` is the pointer given to txq_drain.
+typedef size_t (*txq_write_fn)(const uint8_t *data, size_t n, void *ctx);
 
-// Writes the oldest items, in order, while each fits whole into what is left
-// of `room` bytes, and drops them from the queue. The first item that does
-// not fit waits, with everything behind it. Returns the bytes written.
+// Writes the oldest items, in order, while the unsent bytes of each fit into
+// what is left of `room` bytes, and drops each from the queue once all of it
+// is taken. Stops at the first item that does not fit, or that the transport
+// refuses or takes only in part; its unsent bytes stay queued, with
+// everything behind it. Returns the bytes taken.
 size_t txq_drain(txq_t *q, size_t room, txq_write_fn write, void *ctx);
 
 // The receive and send state of one USB CDC session. A session starts when

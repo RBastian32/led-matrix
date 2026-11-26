@@ -72,6 +72,7 @@ void info_payload(uint8_t out[PROTO_LEN_INFO], uint16_t refresh_hz) {
 void txq_init(txq_t *q) {
     q->head = 0;
     q->count = 0;
+    q->sent = 0;
 }
 
 bool txq_push(txq_t *q, const uint8_t *data, size_t n) {
@@ -87,9 +88,18 @@ bool txq_push(txq_t *q, const uint8_t *data, size_t n) {
 
 size_t txq_drain(txq_t *q, size_t room, txq_write_fn write, void *ctx) {
     size_t total = 0;
-    while (q->count > 0 && q->len[q->head] <= room - total) {
-        write(q->data[q->head], q->len[q->head], ctx);
-        total += q->len[q->head];
+    while (q->count > 0) {
+        const size_t rest = (size_t)(q->len[q->head] - q->sent);
+        if (rest > room - total) {
+            break;
+        }
+        const size_t taken = write(q->data[q->head] + q->sent, rest, ctx);
+        total += taken;
+        if (taken < rest) {
+            q->sent = (uint8_t)(q->sent + taken);
+            break;
+        }
+        q->sent = 0;
         q->head = (uint8_t)((q->head + 1) % TXQ_ITEMS);
         q->count--;
     }
