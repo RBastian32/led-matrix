@@ -192,6 +192,7 @@ crc16 = CRC-16/CCITT-FALSE over type, len, and payload
 | `0x8E NAK` | dev→host | `u8 reason` (1=bad crc, 2=bad len, 3=unknown type) | |
 
 - The parser is a resync-capable state machine: after any error it hunts for the next `0xA5 0x5A`.
+- Inter-byte timeout: if the parser is inside a packet and no byte arrives for 100 ms (`PROTO_INTERBYTE_TIMEOUT_MS`), it drops the partial packet and hunts for the next `0xA5 0x5A`.
 - `protocol.c` has no SDK dependencies, so `firmware/test/` can compile it with host gcc and unit-test it (valid packets, corrupted CRC, split reads, garbage between packets, max-length payloads).
 - Must sustain ≥30 FPS (≈31 KB/s) without dropped frames.
 

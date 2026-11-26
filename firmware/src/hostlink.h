@@ -1,7 +1,7 @@
 // SDK-free logic of the host link on core0 (SPEC §4.4-4.6): the fallback
 // timeout, local time from TIME_SYNC, the chip temperature conversion, FRAME
-// decoding, the INFO payload, the USB session reset, the reply queue and the
-// boot self-test timing. The caller passes the time and the USB state, so
+// decoding, the INFO payload, the USB session reset, the reply queue, the
+// receive budget, the inter-byte timeout and the boot self-test timing. The caller passes the time and the USB state, so
 // host gcc tests can use it.
 #ifndef MATRIX_HOSTLINK_H
 #define MATRIX_HOSTLINK_H
@@ -102,6 +102,7 @@ typedef struct {
     proto_parser_t parser;
     txq_t tx;
     bool connected;
+    uint64_t last_rx_ms;  // When the last bytes were fed.
 } hostlink_t;
 
 // Not connected, parser and queue empty.
@@ -112,6 +113,28 @@ void hostlink_init(hostlink_t *l);
 // cannot swallow the start of the next, and the next session gets no stale
 // reply.
 void hostlink_set_connected(hostlink_t *l, bool connected);
+
+// Queues one reply packet. Returns false and queues nothing when the queue
+// is full.
+bool hostlink_send(hostlink_t *l, uint8_t type, const uint8_t *payload,
+                   uint16_t len);
+
+// The most bytes to read from USB now, so that every reply they ask for fits
+// in the queue. A reply needs at least PROTO_HEADER_LEN bytes (a header with
+// a bad len earns a NAK), so this is the free queue slots times
+// PROTO_HEADER_LEN. Bytes beyond it wait in the USB FIFO.
+size_t hostlink_rx_budget(const hostlink_t *l);
+
+// Called by hostlink_feed for each valid packet; `ctx` is the pointer given
+// to hostlink_feed.
+typedef void (*hostlink_packet_fn)(const proto_parser_t *p, void *ctx);
+
+// Feeds `n` bytes read from USB at `now_ms` (at most hostlink_rx_budget) to
+// the parser. If no byte has arrived for PROTO_INTERBYTE_TIMEOUT_MS, the
+// parser first drops any partial packet and hunts for the magic. Queues a NAK
+// for each parser error and calls `on_packet` for each valid packet.
+void hostlink_feed(hostlink_t *l, const uint8_t *data, size_t n,
+                   uint64_t now_ms, hostlink_packet_fn on_packet, void *ctx);
 
 // The boot self-test (SPEC §4.6): solid red, green, blue, white, then the
 // gradient, SELF_TEST_STEP_MS each.

@@ -46,6 +46,10 @@
 // Show the fallback screen when no FRAME has arrived for this long (SPEC §4.6).
 #define FALLBACK_TIMEOUT_MS 5000u
 
+// A packet that gets no byte for this long is dropped, and the parser hunts
+// for the next magic (SPEC §4.4).
+#define PROTO_INTERBYTE_TIMEOUT_MS 100u
+
 // ADC reference voltage and resolution, for the on-die temperature sensor.
 #define ADC_VREF 3.3f
 #define ADC_BITS 12

@@ -105,13 +105,6 @@ static void log_refresh_rate(void) {
     last_count = count;
 }
 
-// Queues one reply packet. flush_tx writes it as raw bytes.
-static void send_packet(uint8_t type, const uint8_t *payload, uint16_t len) {
-    uint8_t pkt[TXQ_ITEM_MAX];
-    const size_t n = proto_encode(type, payload, len, pkt);
-    txq_push(&link.tx, pkt, n);
-}
-
 static void usb_write(const uint8_t *data, size_t n, void *ctx) {
     (void)ctx;
     stdio_usb.out_chars((const char *)data, (int)n);
@@ -128,12 +121,15 @@ static void flush_tx(void) {
     txq_drain(&link.tx, tud_cdc_write_available(), usb_write, NULL);
 }
 
-static void handle_packet(const proto_parser_t *p) {
+// Queues replies as whole items, which flush_tx writes as raw bytes.
+// hostlink_rx_budget keeps room for every one of them.
+static void handle_packet(const proto_parser_t *p, void *ctx) {
+    (void)ctx;
     switch (p->type) {
         case PROTO_TYPE_HELLO: {
             uint8_t info[PROTO_LEN_INFO];
             info_payload(info, refresh_hz);
-            send_packet(PROTO_TYPE_INFO, info, sizeof info);
+            hostlink_send(&link, PROTO_TYPE_INFO, info, sizeof info);
             break;
         }
         case PROTO_TYPE_FRAME:
@@ -149,29 +145,26 @@ static void handle_packet(const proto_parser_t *p) {
             time_sync_set(&clock_sync, p->payload, now_ms());
             break;
         case PROTO_TYPE_PING:
-            send_packet(PROTO_TYPE_PONG, NULL, 0);
+            hostlink_send(&link, PROTO_TYPE_PONG, NULL, 0);
             break;
         default:
             break;
     }
 }
 
-// Reads up to one chunk of USB bytes and feeds it to the parser.
+// Reads up to one chunk of USB bytes, but no more than the reply queue has
+// room to answer, and feeds it to the parser. The rest waits in the USB FIFO.
 static void poll_usb(void) {
     char chunk[RX_CHUNK];
-    const int n = stdio_usb.in_chars(chunk, sizeof chunk);
-    for (int i = 0; i < n; i++) {
-        switch (proto_feed(&link.parser, (uint8_t)chunk[i])) {
-            case PROTO_EVENT_PACKET:
-                handle_packet(&link.parser);
-                break;
-            case PROTO_EVENT_ERROR:
-                send_packet(PROTO_TYPE_NAK, &link.parser.nak_reason,
-                            PROTO_LEN_NAK);
-                break;
-            default:
-                break;
-        }
+    const size_t budget = hostlink_rx_budget(&link);
+    if (budget == 0) {
+        return;
+    }
+    const int n = stdio_usb.in_chars(
+        chunk, (int)(budget < sizeof chunk ? budget : sizeof chunk));
+    if (n > 0) {
+        hostlink_feed(&link, (const uint8_t *)chunk, (size_t)n, now_ms(),
+                      handle_packet, NULL);
     }
 }
 

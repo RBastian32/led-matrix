@@ -101,6 +101,7 @@ static void session_reset(hostlink_t *l, bool connected) {
     proto_init(&l->parser);
     txq_init(&l->tx);
     l->connected = connected;
+    l->last_rx_ms = 0;
 }
 
 void hostlink_init(hostlink_t *l) {
@@ -110,6 +111,42 @@ void hostlink_init(hostlink_t *l) {
 void hostlink_set_connected(hostlink_t *l, bool connected) {
     if (connected != l->connected) {
         session_reset(l, connected);
+    }
+}
+
+bool hostlink_send(hostlink_t *l, uint8_t type, const uint8_t *payload,
+                   uint16_t len) {
+    uint8_t pkt[TXQ_ITEM_MAX];
+    const size_t n = proto_encode(type, payload, len, pkt);
+    return txq_push(&l->tx, pkt, n);
+}
+
+size_t hostlink_rx_budget(const hostlink_t *l) {
+    return (size_t)(TXQ_ITEMS - l->tx.count) * PROTO_HEADER_LEN;
+}
+
+void hostlink_feed(hostlink_t *l, const uint8_t *data, size_t n,
+                   uint64_t now_ms, hostlink_packet_fn on_packet, void *ctx) {
+    if (n == 0) {
+        return;
+    }
+    // Resetting a parser that is hunting for the magic changes nothing.
+    if (now_ms - l->last_rx_ms >= PROTO_INTERBYTE_TIMEOUT_MS) {
+        proto_init(&l->parser);
+    }
+    l->last_rx_ms = now_ms;
+    for (size_t i = 0; i < n; i++) {
+        switch (proto_feed(&l->parser, data[i])) {
+            case PROTO_EVENT_PACKET:
+                on_packet(&l->parser, ctx);
+                break;
+            case PROTO_EVENT_ERROR:
+                hostlink_send(l, PROTO_TYPE_NAK, &l->parser.nak_reason,
+                              PROTO_LEN_NAK);
+                break;
+            default:
+                break;
+        }
     }
 }
 

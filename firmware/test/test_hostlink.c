@@ -1,7 +1,8 @@
 // Checks the SDK-free host-link logic in ../src/hostlink.c (SPEC §4.4-4.6):
 // the fallback timeout, local time from TIME_SYNC, the chip temperature
 // conversion, FRAME decoding, the INFO payload, the USB session reset, the
-// reply queue and the boot self-test timing.
+// reply queue, the receive budget, the inter-byte timeout and the boot
+// self-test timing.
 #include <string.h>
 
 #include "../src/config.h"
@@ -318,6 +319,152 @@ static void test_txq_rejects_bad_sizes(void) {
     CHECK(drain(&q, TXQ_ITEM_MAX, out) == TXQ_ITEM_MAX);
 }
 
+// Records the packets that hostlink_feed hands over, and answers HELLO and
+// PING the way main.c does.
+typedef struct {
+    hostlink_t *link;
+    int packets;
+    uint8_t last_type;
+} packet_log_t;
+
+static void on_packet(const proto_parser_t *p, void *ctx) {
+    packet_log_t *log = ctx;
+    log->packets++;
+    log->last_type = p->type;
+    if (p->type == PROTO_TYPE_PING) {
+        CHECK(hostlink_send(log->link, PROTO_TYPE_PONG, NULL, 0));
+    } else if (p->type == PROTO_TYPE_HELLO) {
+        uint8_t info[PROTO_LEN_INFO];
+        info_payload(info, 0);
+        CHECK(hostlink_send(log->link, PROTO_TYPE_INFO, info, sizeof info));
+    }
+}
+
+// Runs main-loop passes over `in` as the bytes waiting in the USB RX FIFO:
+// each pass reads at most the link's budget and one USB packet, then drains
+// the queue into a one-packet TX FIFO. Returns the bytes sent to `out`.
+static size_t run_passes(packet_log_t *log, const uint8_t *in, size_t n,
+                         uint64_t now_ms, uint8_t *out) {
+    size_t sent = 0;
+    size_t read = 0;
+    for (int pass = 0; pass < 1000 && (read < n || log->link->tx.count);
+         pass++) {
+        size_t chunk = hostlink_rx_budget(log->link);
+        if (chunk > TXQ_ITEM_MAX) {
+            chunk = TXQ_ITEM_MAX;
+        }
+        if (chunk > n - read) {
+            chunk = n - read;
+        }
+        hostlink_feed(log->link, in + read, chunk, now_ms, on_packet, log);
+        read += chunk;
+        sent += drain(&log->link->tx, TXQ_ITEM_MAX, out + sent);
+    }
+    CHECK(read == n);
+    return sent;
+}
+
+// Counts the packets of `type` in `n` bytes of whole packets.
+static int count_packets(const uint8_t *b, size_t n, uint8_t type) {
+    int count = 0;
+    size_t i = 0;
+    while (i + PROTO_HEADER_LEN + PROTO_CRC_LEN <= n) {
+        const size_t len = (size_t)(b[i + 3] | b[i + 4] << 8);
+        count += b[i + 2] == type;
+        i += PROTO_HEADER_LEN + len + PROTO_CRC_LEN;
+    }
+    CHECK(i == n);
+    return count;
+}
+
+#define BURST 12  // More PINGs than one 64-byte read and the queue together.
+
+static void test_ping_burst_gets_every_pong(void) {
+    hostlink_init(&link);
+    hostlink_set_connected(&link, true);
+    packet_log_t log = {.link = &link};
+    const size_t ping_len = PROTO_HEADER_LEN + PROTO_CRC_LEN;
+    uint8_t in[BURST * (PROTO_HEADER_LEN + PROTO_CRC_LEN)];
+    for (int i = 0; i < BURST; i++) {
+        proto_encode(PROTO_TYPE_PING, NULL, 0, in + i * ping_len);
+    }
+    static uint8_t out[BURST * TXQ_ITEM_MAX];
+    const size_t sent = run_passes(&log, in, sizeof in, 1000, out);
+    CHECK(log.packets == BURST);
+    CHECK(count_packets(out, sent, PROTO_TYPE_PONG) == BURST);
+}
+
+static void test_bad_header_burst_gets_every_nak(void) {
+    hostlink_init(&link);
+    hostlink_set_connected(&link, true);
+    packet_log_t log = {.link = &link};
+    // The shortest input that earns a reply: a header with a bad length.
+    const uint8_t bad[PROTO_HEADER_LEN] = {PROTO_MAGIC0, PROTO_MAGIC1,
+                                           PROTO_TYPE_PING, 0xFF, 0xFF};
+    uint8_t in[BURST * PROTO_HEADER_LEN];
+    for (int i = 0; i < BURST; i++) {
+        memcpy(in + i * PROTO_HEADER_LEN, bad, PROTO_HEADER_LEN);
+    }
+    static uint8_t out[BURST * TXQ_ITEM_MAX];
+    const size_t sent = run_passes(&log, in, sizeof in, 1000, out);
+    CHECK(count_packets(out, sent, PROTO_TYPE_NAK) == BURST);
+}
+
+static void test_rx_budget_follows_queue_room(void) {
+    hostlink_init(&link);
+    CHECK(hostlink_rx_budget(&link) == TXQ_ITEMS * PROTO_HEADER_LEN);
+    CHECK(hostlink_send(&link, PROTO_TYPE_PONG, NULL, 0));
+    CHECK(hostlink_rx_budget(&link) == (TXQ_ITEMS - 1) * PROTO_HEADER_LEN);
+    while (link.tx.count < TXQ_ITEMS) {
+        CHECK(txq_push(&link.tx, (const uint8_t *)"x", 1));
+    }
+    // A full queue: nothing is read, the bytes wait in the USB FIFO.
+    CHECK(hostlink_rx_budget(&link) == 0);
+    CHECK(!hostlink_send(&link, PROTO_TYPE_PONG, NULL, 0));
+}
+
+// Feeds a stale partial FRAME header at 1000 ms, then a HELLO `gap_ms` later;
+// returns the packets the HELLO produced.
+static int hello_after_stale_header(uint64_t gap_ms) {
+    hostlink_init(&link);
+    hostlink_set_connected(&link, true);
+    packet_log_t log = {.link = &link};
+    const uint8_t header[PROTO_HEADER_LEN] = {
+        PROTO_MAGIC0, PROTO_MAGIC1, PROTO_TYPE_FRAME,
+        (uint8_t)(PROTO_LEN_FRAME & 0xFF), (uint8_t)(PROTO_LEN_FRAME >> 8)};
+    hostlink_feed(&link, header, sizeof header, 1000, on_packet, &log);
+    uint8_t hello[PROTO_HEADER_LEN + PROTO_CRC_LEN];
+    proto_encode(PROTO_TYPE_HELLO, NULL, 0, hello);
+    hostlink_feed(&link, hello, sizeof hello, 1000 + gap_ms, on_packet, &log);
+    CHECK(log.packets == 0 || log.last_type == PROTO_TYPE_HELLO);
+    return log.packets;
+}
+
+static void test_interbyte_timeout_resets_parser(void) {
+    CHECK(hello_after_stale_header(PROTO_INTERBYTE_TIMEOUT_MS) == 1);
+    CHECK(hello_after_stale_header(PROTO_INTERBYTE_TIMEOUT_MS + 500) == 1);
+    // The HELLO answers with INFO.
+    uint8_t out[TXQ_ITEM_MAX];
+    const size_t sent = drain(&link.tx, TXQ_ITEM_MAX, out);
+    CHECK(count_packets(out, sent, PROTO_TYPE_INFO) == 1);
+}
+
+static void test_interbyte_gap_under_timeout_keeps_parser(void) {
+    // Under the timeout the HELLO is still FRAME payload.
+    CHECK(hello_after_stale_header(PROTO_INTERBYTE_TIMEOUT_MS - 1) == 0);
+    CHECK(link.tx.count == 0);
+    // A PING split across two reads under the timeout completes.
+    hostlink_init(&link);
+    hostlink_set_connected(&link, true);
+    packet_log_t log = {.link = &link};
+    uint8_t ping[PROTO_HEADER_LEN + PROTO_CRC_LEN];
+    proto_encode(PROTO_TYPE_PING, NULL, 0, ping);
+    hostlink_feed(&link, ping, 3, 1000, on_packet, &log);
+    hostlink_feed(&link, ping + 3, sizeof ping - 3,
+                  1000 + PROTO_INTERBYTE_TIMEOUT_MS - 1, on_packet, &log);
+    CHECK(log.packets == 1 && log.last_type == PROTO_TYPE_PING);
+}
+
 static void test_self_test_steps(void) {
     CHECK(self_test_step_at(0) == 0);
     CHECK(self_test_step_at(199) == 0);
@@ -350,6 +497,11 @@ int main(void) {
     RUN_TEST(test_txq_drains_in_order);
     RUN_TEST(test_txq_full_drops_whole_item);
     RUN_TEST(test_txq_rejects_bad_sizes);
+    RUN_TEST(test_ping_burst_gets_every_pong);
+    RUN_TEST(test_bad_header_burst_gets_every_nak);
+    RUN_TEST(test_rx_budget_follows_queue_room);
+    RUN_TEST(test_interbyte_timeout_resets_parser);
+    RUN_TEST(test_interbyte_gap_under_timeout_keeps_parser);
     RUN_TEST(test_self_test_steps);
     return test_failures ? 1 : 0;
 }
