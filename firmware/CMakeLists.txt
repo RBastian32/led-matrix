@@ -42,8 +42,8 @@ target_link_libraries(matrix_fw pico_stdlib pico_multicore hardware_pio
 pico_enable_stdio_usb(matrix_fw 1)
 # Never block on USB output, instead of up to the SDK default of 500 ms: a
 # blocked write would hold the core0 loop, which reads USB, shows FRAMEs and
-# feeds the 1 s watchdog. main.c writes only what fits into the USB FIFO, and
-# keeps the rest queued.
+# feeds the 1 s watchdog. This covers SDK stdio output only: main.c writes its
+# replies and debug text straight to the USB FIFO, and keeps the rest queued.
 target_compile_definitions(matrix_fw PRIVATE PICO_STDIO_USB_STDOUT_TIMEOUT_US=0)
 # Our own USB product name, so matrixd can tell the board from the Debug Probe,
 # which shares the Raspberry Pi VID 0x2E8A.

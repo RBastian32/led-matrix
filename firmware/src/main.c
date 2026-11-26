@@ -106,31 +106,27 @@ static void log_refresh_rate(void) {
     last_count = count;
 }
 
-// Puts raw bytes into the USB TX FIFO and returns how many it took: none
-// while the port is closed or USB is suspended. The USB IRQ is held off, as
-// in usb_read.
+// Puts raw bytes into the USB TX FIFO and returns how many it took.
 static size_t usb_write(const uint8_t *data, size_t n, void *ctx) {
     (void)ctx;
-    size_t taken = 0;
-    const uint32_t irq = save_and_disable_interrupts();
-    if (tud_cdc_connected()) {
-        taken = tud_cdc_write(data, (uint32_t)n);
-    }
-    restore_interrupts(irq);
-    return taken;
+    return tud_cdc_write(data, (uint32_t)n);
 }
 
 // Writes every queued item that fits whole into the USB FIFO, as raw bytes
 // without CRLF translation; the rest waits for the next pass, so core0 never
 // blocks on a slow host. Then starts sending what the FIFO holds, including
-// bytes that a suspend left there.
+// bytes that a suspend left there. Nothing is written while the port is closed
+// or USB is suspended; the USB IRQ is held off, as in usb_read, so that
+// cannot change during the writes.
 static void flush_tx(void) {
     if (!link.connected) {
         return;
     }
-    txq_drain(&link.tx, tud_cdc_write_available(), usb_write, NULL);
     const uint32_t irq = save_and_disable_interrupts();
-    tud_cdc_write_flush();
+    if (tud_cdc_connected()) {
+        txq_drain(&link.tx, tud_cdc_write_available(), usb_write, NULL);
+        tud_cdc_write_flush();
+    }
     restore_interrupts(irq);
 }
 
