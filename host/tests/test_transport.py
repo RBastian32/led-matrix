@@ -150,6 +150,35 @@ def test_serial_error_mid_stream_reconnects_and_resumes(board, clock, make_trans
     assert board.payloads(protocol.TYPE_FRAME) == [FRAME_A, FRAME_B]
 
 
+def test_a_short_frame_write_reconnects_and_is_not_counted_as_sent(
+    board, clock, make_transport
+):
+    link = make_transport()
+    link.poll()
+    board.short_write = protocol.TYPE_FRAME
+    assert link.send_frame(FRAME_A) is False
+    assert not link.connected
+    assert board.ports[0].closed
+
+    clock.sleep(0.5)
+    link.poll()
+    assert link.reconnects == 1
+    assert link.send_frame(FRAME_A) is True  # not suppressed as a duplicate
+    assert board.payloads(protocol.TYPE_FRAME) == [FRAME_A]
+
+
+@pytest.mark.parametrize(
+    "type_",
+    [protocol.TYPE_HELLO, protocol.TYPE_TIME_SYNC, protocol.TYPE_BRIGHTNESS],
+)
+def test_a_short_handshake_write_does_not_connect(board, make_transport, type_):
+    board.short_write = type_
+    link = make_transport(brightness=25)
+    link.poll()
+    assert not link.connected
+    assert board.ports[0].closed
+
+
 def test_a_read_error_and_a_failed_listing_do_not_raise(board, make_transport):
     link = make_transport()
     link.poll()

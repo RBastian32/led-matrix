@@ -5,6 +5,7 @@ frames and reconnects after any serial error. Its methods never raise for a
 serial error. The caller drives it: poll() at least once per frame.
 """
 
+import math
 import struct
 import time
 from collections.abc import Callable
@@ -116,11 +117,14 @@ class Transport:
     def reconnects(self) -> int:
         return max(0, self._connects - 1)
 
-    def poll(self) -> None:
-        """Connects when due; when connected, reads and re-sends TIME_SYNC."""
+    def poll(self, deadline: float = math.inf) -> None:
+        """Connects when due; when connected, reads and re-sends TIME_SYNC.
+
+        A connect stops waiting for INFO at `deadline` on the clock.
+        """
         if self._port is None:
             if self._clock() >= self._retry_at:
-                self._connect()
+                self._connect(deadline)
             return
         self.read()
         if self.connected and self._clock() - self._synced_at >= TIME_SYNC_S:
@@ -176,7 +180,7 @@ class Transport:
             except _SERIAL_ERRORS:
                 pass  # The device is gone; there is nothing left to release.
 
-    def _connect(self) -> None:
+    def _connect(self, deadline: float) -> None:
         try:
             device = find_port(self._configured, self._list_ports)
             if device is None:
@@ -186,7 +190,7 @@ class Transport:
             self._port.reset_input_buffer()
             self._decoder = protocol.Decoder()
             self._write(protocol.TYPE_HELLO)
-            info = self._await_info()
+            info = self._await_info(deadline)
             if info is None:
                 self._drop(f"no INFO reply from {device}")
                 return
@@ -208,10 +212,12 @@ class Transport:
         self._problem = None
         self._log(f"connected to {device}")
 
-    def _await_info(self) -> bytes | None:
+    def _await_info(self, deadline: float) -> bytes | None:
         """The INFO payload, discarding everything that arrives before it."""
-        deadline = self._clock() + INFO_TIMEOUT_S
-        while self._clock() < deadline:
+        deadline = min(self._clock() + INFO_TIMEOUT_S, deadline)
+        while (remaining := deadline - self._clock()) > 0:
+            if remaining < READ_TIMEOUT_S:
+                self._port.timeout = remaining
             data = self._port.read(max(1, self._port.in_waiting))
             for type_, payload in self._decoder.feed(data):
                 if type_ == protocol.TYPE_INFO:
@@ -226,7 +232,11 @@ class Transport:
         self._synced_at = self._clock()
 
     def _write(self, type_: int, payload: bytes = b"") -> None:
-        self._port.write(protocol.encode(type_, payload))
+        packet = protocol.encode(type_, payload)
+        written = self._port.write(packet)
+        if written != len(packet):
+            # pyserial on Windows returns a short count for a canceled write.
+            raise OSError(f"short write: {written} of {len(packet)} bytes")
 
     def _drop(self, problem: str) -> None:
         """Closes the port and schedules a retry; logs a new problem once."""

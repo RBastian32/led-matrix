@@ -124,10 +124,12 @@ def send_test_command(
     try:
         # The schedule, not the clock, ends the run: a coarse clock or float
         # error must not add a last frame.
-        while next_tick < end - 1e-6:
-            link.poll()
+        # The first pass always runs, so even a tiny duration polls once.
+        while frame == 0 or next_tick < end - 1e-6:
+            link.poll(end)
             payload = protocol.pack_frame(pattern(width, height, frame))
-            sent += link.send_frame(payload, period)
+            if clock() < end:
+                sent += link.send_frame(payload, period)
             frame += 1
             next_tick += period
             now = clock()

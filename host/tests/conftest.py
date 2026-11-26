@@ -39,6 +39,7 @@ class FakePort:
         self.board = board
         self.rx = bytearray(board.stale)
         self.closed = False
+        self.timeout = 0.05
 
     @property
     def in_waiting(self):
@@ -52,7 +53,7 @@ class FakePort:
     def read(self, size):
         self.board.check()
         if not self.rx:
-            self.board.clock.sleep(0.05)  # the read timeout
+            self.board.clock.sleep(self.timeout)
         data = bytes(self.rx[:size])
         del self.rx[:size]
         return data
@@ -63,6 +64,9 @@ class FakePort:
         assert type_ in HOST_LENS
         payload = data[protocol.HEADER_LEN : protocol.HEADER_LEN + length]
         assert data == protocol.encode(type_, payload)
+        if type_ == self.board.short_write:
+            self.board.short_write = None  # once
+            return len(data) - 1
         self.board.packets.append((self.board.clock(), type_, payload))
         if type_ == protocol.TYPE_HELLO:
             self.rx += self.board.before_info
@@ -84,6 +88,7 @@ class FakeBoard:
         self.answers = True
         self.plugged = True
         self.broken = False  # the open port raises, as after an unplug
+        self.short_write = None  # packet type whose next write is cut short
         self.stale = b""  # waiting in the input buffer at open
         self.before_info = b""  # arrives after HELLO, ahead of INFO
         self.packets = []

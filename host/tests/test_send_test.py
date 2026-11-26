@@ -110,6 +110,47 @@ def test_a_clock_read_just_short_of_the_end_adds_no_frame(board, clock, run):
     assert len(board.payloads(protocol.TYPE_FRAME)) == 6
 
 
+@pytest.mark.parametrize(("fps", "seconds"), [("1", 0.2), ("30", 0.22), ("1", 1.3)])
+def test_a_silent_device_does_not_stretch_the_run(
+    board, clock, run, capsys, fps, seconds
+):
+    board.answers = False
+    start = clock()
+    assert run("send-test", "bars", "--fps", fps, "--seconds", str(seconds)) == 0
+    assert clock() - start == pytest.approx(seconds)
+    assert "waiting" in capsys.readouterr().err
+    assert board.payloads(protocol.TYPE_FRAME) == []
+
+
+def test_no_frame_is_sent_after_the_deadline(board, clock, run, capsys):
+    open_port = board.open_port
+
+    def open_slow_port(device):
+        port = open_port(device)
+        write = port.write
+
+        def slow_time_sync(data):
+            if data[2] == protocol.TYPE_TIME_SYNC:
+                clock.sleep(0.5)  # connects, but only after the deadline
+            return write(data)
+
+        port.write = slow_time_sync
+        return port
+
+    board.open_port = open_slow_port
+    assert run("send-test", "bars", "--seconds", "0.2") == 0
+    assert protocol.TYPE_TIME_SYNC in board.types()
+    assert board.payloads(protocol.TYPE_FRAME) == []
+    assert capsys.readouterr().out == "sent 0 frames, 0 NAKs, 0 reconnects\n"
+
+
+@pytest.mark.parametrize("seconds", ["5e-7", "1e-300"])
+def test_a_tiny_duration_still_polls_once(board, run, capsys, seconds):
+    board.plugged = False
+    assert run("send-test", "bars", "--seconds", seconds) == 0
+    assert "waiting" in capsys.readouterr().err
+
+
 def test_config_sets_the_panel_size_and_port(board, run, tmp_path):
     config = tmp_path / "c.toml"
     config.write_text('serial_port = "COM9"\n[panel]\nwidth = 8\nheight = 4\n')
