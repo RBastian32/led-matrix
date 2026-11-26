@@ -139,18 +139,17 @@ def test_bad_crc_is_skipped_then_next_packet(decoder):
     assert decoder.feed(bytes(bad) + good) == [(p.TYPE_NAK, bytes([p.NAK_BAD_CRC]))]
 
 
-def test_bad_crc_info_hiding_frame_header_then_pong(decoder):
-    """A fake FRAME header inside a corrupt payload must not hide the PONG."""
-    fake = bytes([p.MAGIC0, p.MAGIC1, p.TYPE_FRAME]) + struct.pack("<H", FRAME_LEN)
-    bad = bytearray(p.encode(p.TYPE_INFO, fake + bytes(p.LEN_INFO - len(fake))))
-    bad[-1] ^= 0x01
-    assert decoder.feed(bytes(bad) + p.encode(p.TYPE_PONG, b"")) == [(p.TYPE_PONG, b"")]
-
-
-def test_bad_crc_info_ending_in_info_header_then_pong(decoder):
-    """A bad-CRC packet is dropped whole, like the firmware parser does."""
-    fake = bytes([p.MAGIC0, p.MAGIC1, p.TYPE_INFO]) + struct.pack("<H", p.LEN_INFO)
-    bad = bytearray(p.encode(p.TYPE_INFO, bytes(p.LEN_INFO - len(fake)) + fake))
+@pytest.mark.parametrize(
+    ("type_", "length", "at_end"),
+    [(p.TYPE_FRAME, FRAME_LEN, False), (p.TYPE_INFO, p.LEN_INFO, True)],
+    ids=["frame-header-inside", "info-header-at-end"],
+)
+def test_bad_crc_info_hiding_header_then_pong(decoder, type_, length, at_end):
+    """A bad-CRC packet is dropped whole, so a fake header in it cannot hide
+    the PONG after it, as in the firmware parser."""
+    fake = bytes([p.MAGIC0, p.MAGIC1, type_]) + struct.pack("<H", length)
+    pad = bytes(p.LEN_INFO - len(fake))
+    bad = bytearray(p.encode(p.TYPE_INFO, pad + fake if at_end else fake + pad))
     bad[-1] ^= 0x01
     assert decoder.feed(bytes(bad) + p.encode(p.TYPE_PONG, b"")) == [(p.TYPE_PONG, b"")]
 
