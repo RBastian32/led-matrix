@@ -1,6 +1,6 @@
 """The text widget (SPEC §5.3). No antialiasing: only the exact colour is set."""
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from matrixd.render.fonts import Font
 
@@ -35,10 +35,10 @@ def text(
         left = x - width + 1
     else:
         raise ValueError(f"unknown align {align!r}")
+    draw = ImageDraw.Draw(canvas)  # point() skips what is off the canvas.
     for char in s:
         for row, dots in enumerate(font.glyph(char)):
             for column, dot in enumerate(dots):
-                px, py = left + column, y + row
-                if dot == "#" and 0 <= px < canvas.width and 0 <= py < canvas.height:
-                    canvas.putpixel((px, py), color)
+                if dot == "#":
+                    draw.point((left + column, y + row), color)
         left += font.width + _SPACING

@@ -134,7 +134,7 @@ def sheets(font, charset):
     """The charset split into 32x16 pages of (x, y, line) rows."""
     per_row = (WIDTH + 1) // (font.width + 1)
     row_step = font.height + 1
-    rows = max(1, (HEIGHT + 1) // row_step)
+    rows = (HEIGHT + 1) // row_step
     per_page = per_row * rows
     for page in range(0, len(charset), per_page):
         chunk = charset[page : page + per_page]
@@ -162,12 +162,9 @@ def test_golden_glyphs(golden, name, font, lines):
 
 
 def test_golden_sheets_hold_every_glyph():
-    for name, (_, _, _, charset) in FONTS.items():
+    for font, _, _, charset in FONTS.values():
         shown = "".join(
-            line
-            for sheet, _, lines in SHEETS
-            if sheet.startswith(f"font_{name}_")
-            for _, _, line in lines
+            line for _, f, lines in SHEETS if f is font for _, _, line in lines
         )
         assert shown == charset
 

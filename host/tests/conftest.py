@@ -183,11 +183,8 @@ def pytest_addoption(parser):
 def diff_image(actual, expected):
     """White where the two images differ, black where they match."""
     size = tuple(map(max, actual.size, expected.size))
-    padded = []
-    for image in (actual, expected):
-        canvas = Image.new("RGB", size)
-        canvas.paste(image)
-        padded.append(canvas)
+    # crop() pads with black past the edge of the smaller image.
+    padded = [image.crop((0, 0, *size)) for image in (actual, expected)]
     red, green, blue = ImageChops.difference(*padded).split()
     worst = ImageChops.lighter(ImageChops.lighter(red, green), blue)
     return worst.point(lambda value: 255 if value else 0).convert("RGB")
@@ -217,11 +214,11 @@ def golden(request, tmp_path):
             )
         with Image.open(path) as stored:
             expected = stored.convert("RGB")
-        if (image.mode, image.size, image.tobytes()) == (
-            expected.mode,
-            expected.size,
-            expected.tobytes(),
-        ):
+
+        def key(im):
+            return im.mode, im.size, im.tobytes()
+
+        if key(image) == key(expected):
             return
         diff = tmp_path / f"{name}.diff.png"
         image.save(actual)
