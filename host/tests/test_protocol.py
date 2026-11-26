@@ -140,9 +140,7 @@ def test_bad_crc_info_hiding_frame_header_then_pong(decoder):
     fake = bytes([p.MAGIC0, p.MAGIC1, p.TYPE_FRAME]) + struct.pack("<H", FRAME_LEN)
     bad = bytearray(p.encode(p.TYPE_INFO, fake + bytes(p.LEN_INFO - len(fake))))
     bad[-1] ^= 0x01
-    assert decoder.feed(bytes(bad) + p.encode(p.TYPE_PONG, b"")) == [
-        (p.TYPE_PONG, b"")
-    ]
+    assert decoder.feed(bytes(bad) + p.encode(p.TYPE_PONG, b"")) == [(p.TYPE_PONG, b"")]
 
 
 def test_one_byte_at_a_time(decoder):

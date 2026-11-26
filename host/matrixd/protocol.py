@@ -44,6 +44,9 @@ NAK_UNKNOWN_TYPE = 3
 
 Packet = tuple[int, bytes]
 
+# The types the host decoder accepts, with their payload lengths.
+_DEVICE_LENS = {TYPE_INFO: LEN_INFO, TYPE_PONG: LEN_PONG, TYPE_NAK: LEN_NAK}
+
 
 def frame_len(width: int, height: int) -> int:
     """Payload length of a FRAME: RGB565, 2 bytes per pixel."""
@@ -69,8 +72,6 @@ class Decoder:
     decoding resumes after its magic. The host never NAKs.
     """
 
-    _LENS = {TYPE_INFO: LEN_INFO, TYPE_PONG: LEN_PONG, TYPE_NAK: LEN_NAK}
-
     def __init__(self) -> None:
         self._buf = bytearray()
 
@@ -89,7 +90,7 @@ class Decoder:
             if len(buf) < HEADER_LEN:
                 return packets
             type_, length = struct.unpack_from("<BH", buf, 2)
-            if self._LENS.get(type_) != length:
+            if _DEVICE_LENS.get(type_) != length:
                 del buf[:2]
                 continue
             end = HEADER_LEN + length + CRC_LEN
