@@ -18,6 +18,21 @@ def c_defines(name: str) -> dict[str, int]:
     return {m[1]: int(m[2], 0) for m in re.finditer(pattern, text, re.MULTILINE)}
 
 
+def c_expr(name: str, *headers: str) -> int:
+    """Evaluates an object-like arithmetic #define, expanding other macros."""
+    pattern = r"^#define\s+(\w+)[ \t]+(.*?)\s*(?://.*)?$"
+    macros = {
+        m[1]: m[2]
+        for h in headers
+        for m in re.finditer(pattern, (FIRMWARE_SRC / h).read_text(), re.MULTILINE)
+    }
+    expr = macros[name]
+    while (expanded := re.sub(r"[A-Za-z_]\w*", lambda m: macros[m[0]], expr)) != expr:
+        expr = expanded
+    assert re.fullmatch(r"[\d\s()+*]+", expr), expr
+    return eval(expr)
+
+
 CONFIG = c_defines("config.h")
 PANEL_W, PANEL_H = CONFIG["PANEL_W"], CONFIG["PANEL_H"]
 FRAME_LEN = p.frame_len(PANEL_W, PANEL_H)
@@ -45,6 +60,8 @@ def test_constants_match_protocol_h():
     assert required <= defines.keys()
     for name, value in defines.items():
         assert getattr(p, name.removeprefix("PROTO_")) == value, name
+    for name in ["PROTO_LEN_FRAME", "PROTO_MAX_PAYLOAD"]:
+        assert c_expr(name, "config.h", "protocol.h") == FRAME_LEN, name
 
 
 def test_crc_check_value():
@@ -133,6 +150,15 @@ def test_len_too_big_is_skipped_at_once(decoder):
     )
     assert decoder.feed(header) == []
     assert decoder.feed(p.encode(p.TYPE_PONG, b"")) == [(p.TYPE_PONG, b"")]
+
+
+@pytest.mark.parametrize(
+    "type_, length", [(p.TYPE_INFO, 50), (p.TYPE_HELLO, 1), (0x06, 0)]
+)
+def test_impossible_header_is_skipped_at_once(decoder, type_, length):
+    header = bytes([p.MAGIC0, p.MAGIC1, type_]) + struct.pack("<H", length)
+    data = header + p.encode(p.TYPE_PONG, b"")
+    assert decoder.feed(data) == [(p.TYPE_PONG, b"")]
 
 
 @pytest.mark.parametrize("type_", [0x00, 0x06, 0x80, 0xFF])

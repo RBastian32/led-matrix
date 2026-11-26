@@ -64,11 +64,12 @@ class Decoder:
     """Finds packets in a byte stream; bytes outside packets are skipped.
 
     A packet with a bad CRC, an unknown type or the wrong length for its type
-    is dropped, and decoding resumes after its magic. The host never NAKs.
+    is dropped, and decoding resumes after its magic. A header whose type and
+    length cannot form a packet is dropped at once, without waiting for its
+    body. The host never NAKs.
     """
 
     def __init__(self, frame_len: int) -> None:
-        self._max_payload = frame_len
         self._lens = {
             TYPE_HELLO: LEN_HELLO,
             TYPE_FRAME: frame_len,
@@ -96,14 +97,14 @@ class Decoder:
             if len(buf) < HEADER_LEN:
                 return packets
             type_, length = struct.unpack_from("<BH", buf, 2)
-            if length > self._max_payload:
+            if self._lens.get(type_) != length:
                 del buf[:2]
                 continue
             end = HEADER_LEN + length + CRC_LEN
             if len(buf) < end:
                 return packets
             (crc,) = struct.unpack_from("<H", buf, end - CRC_LEN)
-            if crc == crc16(buf[2 : end - CRC_LEN]) and self._lens.get(type_) == length:
+            if crc == crc16(buf[2 : end - CRC_LEN]):
                 packets.append((type_, bytes(buf[HEADER_LEN : end - CRC_LEN])))
                 del buf[:end]
             else:
