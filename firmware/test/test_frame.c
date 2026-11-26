@@ -3,7 +3,6 @@
 #include "../src/config.h"
 #include "../src/frame.h"
 #include "../src/gamma.h"
-#include "../src/patterns.h"
 #include "test_runner.h"
 
 static rgb_t in[PANEL_H][PANEL_W];
@@ -18,8 +17,16 @@ static uint8_t gamma_lut[256];
 #define WORD_GREEN HUB75_WORD(0, 255, 0)
 #define WORD_BLUE HUB75_WORD(0, 0, 255)
 
+// Red at top-left, green at top-right, blue at bottom-left, black elsewhere.
 static void build(unsigned quirks) {
-    pattern_orientation(in);
+    for (int y = 0; y < PANEL_H; y++) {
+        for (int x = 0; x < PANEL_W; x++) {
+            in[y][x] = RGB(0, 0, 0);
+        }
+    }
+    in[0][0] = RGB(255, 0, 0);
+    in[0][W] = RGB(0, 255, 0);
+    in[H][0] = RGB(0, 0, 255);
     frame_build(out, in, quirks, identity);
 }
 

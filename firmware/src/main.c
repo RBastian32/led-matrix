@@ -58,14 +58,16 @@ int main(void) {
 
     while (true) {
         for (int i = 0; i < pattern_count(); i++) {
-            pattern_draw(i, hub75_back_buffer());
-            hub75_swap();
-            const absolute_time_t until =
-                make_timeout_time_ms(pattern_duration_ms(i));
-            while (!time_reached(until)) {
-                print_banner();
-                log_refresh_rate();
-                sleep_ms(1);
+            for (int step = 0; step < pattern_steps(i); step++) {
+                pattern_draw(i, step, hub75_back_buffer());
+                hub75_swap();
+                const absolute_time_t until =
+                    make_timeout_time_ms(pattern_step_ms(i));
+                while (!time_reached(until)) {
+                    print_banner();
+                    log_refresh_rate();
+                    sleep_ms(1);
+                }
             }
         }
     }

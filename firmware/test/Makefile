@@ -15,7 +15,7 @@ all: $(BINS)
 $(BUILD)/test_gamma: $(BUILD)/gamma.o
 $(BUILD)/test_brightness: $(BUILD)/brightness.o
 $(BUILD)/test_patterns: $(BUILD)/patterns.o
-$(BUILD)/test_frame: $(BUILD)/frame.o $(BUILD)/gamma.o $(BUILD)/patterns.o
+$(BUILD)/test_frame: $(BUILD)/frame.o $(BUILD)/gamma.o
 
 # Links only objects: a .d file may add sources and headers as prerequisites.
 $(BINS): $(BUILD)/%: $(BUILD)/%.o
