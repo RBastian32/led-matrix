@@ -193,6 +193,7 @@ crc16 = CRC-16/CCITT-FALSE over type, len, and payload
 
 - The parser is a resync-capable state machine: after any error it hunts for the next `0xA5 0x5A`.
 - Inter-byte timeout: if the parser is inside a packet and no byte arrives for 100 ms (`PROTO_INTERBYTE_TIMEOUT_MS`), it drops the partial packet and hunts for the next `0xA5 0x5A`.
+- Session boundary: only a DTR edge or a USB reset or unplug resets the parser, the RX FIFO and the queued replies; a line state change with the same DTR (RTS only) keeps them. Known limitation: a reply from the old session can reach a new connection if it reopens between a read and the reply write; the host discards everything it receives before INFO.
 - `protocol.c` has no SDK dependencies, so `firmware/test/` can compile it with host gcc and unit-test it (valid packets, corrupted CRC, split reads, garbage between packets, max-length payloads).
 - Must sustain ≥30 FPS (≈31 KB/s) without dropped frames.
 

@@ -109,10 +109,19 @@ void hostlink_init(hostlink_t *l) {
     session_reset(l, 0, false);
 }
 
-void hostlink_line_state(volatile uint32_t *session, void (*flush_rx)(void *),
-                         void *ctx) {
+void hostlink_line_state(volatile usb_session_t *s, bool dtr,
+                         void (*flush_rx)(void *), void *ctx) {
+    if (dtr == s->dtr) {
+        return;
+    }
     flush_rx(ctx);
-    *session = *session + 1;
+    s->dtr = dtr;
+    s->count = s->count + 1;
+}
+
+void hostlink_usb_reset(volatile usb_session_t *s) {
+    s->dtr = false;
+    s->count = s->count + 1;
 }
 
 void hostlink_set_session(hostlink_t *l, uint32_t session, bool connected) {

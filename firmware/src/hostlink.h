@@ -106,13 +106,27 @@ typedef struct {
 // Session 0, not connected, parser and queue empty.
 void hostlink_init(hostlink_t *l);
 
-// Called in the USB stack when the host opens or closes the port (the CDC
-// control line state changes): calls `flush_rx` with `ctx` to drop the bytes
-// the old session left in the USB RX FIFO, then counts a new `*session`.
-// Running in the USB stack, before it takes the new session's data, it never
-// drops a byte of the new session.
-void hostlink_line_state(volatile uint32_t *session, void (*flush_rx)(void *),
-                         void *ctx);
+// The USB session count, moved on by the USB stack at each session boundary:
+// a DTR edge, or a USB reset or unplug.
+typedef struct {
+    uint32_t count;  // Session boundaries so far.
+    bool dtr;        // DTR as of the last line state change.
+} usb_session_t;
+
+// Called in the USB stack when the CDC control line state changes, with the
+// new DTR. Only a DTR edge (the host opens or closes the port) ends a
+// session: it calls `flush_rx` with `ctx` to drop the bytes the old session
+// left in the USB RX FIFO, then counts a new session. A change with the same
+// DTR (RTS only, or DTR reasserted while open) keeps everything. Running in
+// the USB stack, before it takes the new session's data, it never drops a
+// byte of the new session.
+void hostlink_line_state(volatile usb_session_t *s, bool dtr,
+                         void (*flush_rx)(void *), void *ctx);
+
+// Called in the USB stack on a USB reset or unplug, which drops DTR without
+// a line state change (TinyUSB clears its FIFOs itself): ends the session,
+// so the host raising DTR again starts a new one.
+void hostlink_usb_reset(volatile usb_session_t *s);
 
 // Records the USB session from hostlink_line_state and whether the host has
 // the port open, as sampled together with the bytes about to be fed. When

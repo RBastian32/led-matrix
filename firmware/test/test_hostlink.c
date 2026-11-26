@@ -531,26 +531,90 @@ static void fifo_flush(void *ctx) {
 static void test_reconnect_drops_stale_fifo_bytes(void) {
     static fake_fifo_t fifo;
     fifo.n = 0;
-    uint32_t session = 1;
+    usb_session_t session = {.count = 1, .dtr = true};
     packet_log_t log = connected_link();
     // The old session sent a FRAME header and part of its payload. The
     // device read the header; the rest is still in the FIFO when the host
     // closes and reopens the port.
     const uint8_t *frame = feed_stale_frame_header(&log);
     fifo_put(&fifo, frame + PROTO_HEADER_LEN, 20);
-    hostlink_line_state(&session, fifo_flush, &fifo);  // close
-    hostlink_line_state(&session, fifo_flush, &fifo);  // open
+    hostlink_line_state(&session, false, fifo_flush, &fifo);  // close
+    hostlink_line_state(&session, true, fifo_flush, &fifo);   // open
     // The new session's HELLO arrives at once, before the next read.
     uint8_t hello[PROTO_HEADER_LEN + PROTO_CRC_LEN];
     proto_encode(PROTO_TYPE_HELLO, NULL, 0, hello);
     fifo_put(&fifo, hello, sizeof hello);
     // One read takes the whole FIFO with the session it belongs to.
-    hostlink_set_session(&link, session, true);
+    hostlink_set_session(&link, session.count, true);
     hostlink_feed(&link, fifo.b, fifo.n, 1000, on_packet, &log);
     CHECK(log.packets == 1 && log.last_type == PROTO_TYPE_HELLO);
     uint8_t out[TXQ_ITEM_MAX];
     const size_t sent = drain(&link.tx, sizeof out, out);
     CHECK(count_packets(out, sent, PROTO_TYPE_INFO) == 1);
+}
+
+static void test_same_dtr_keeps_session(void) {
+    static fake_fifo_t fifo;
+    fifo.n = 0;
+    usb_session_t session = {.count = 1, .dtr = true};
+    packet_log_t log = connected_link();
+    // A reply waits in the queue, a PING is half read, and its rest waits in
+    // the FIFO.
+    CHECK(hostlink_send(&link, PROTO_TYPE_PONG, NULL, 0));
+    uint8_t ping[PROTO_HEADER_LEN + PROTO_CRC_LEN];
+    proto_encode(PROTO_TYPE_PING, NULL, 0, ping);
+    hostlink_feed(&link, ping, 3, 1000, on_packet, &log);
+    fifo_put(&fifo, ping + 3, sizeof ping - 3);
+    // An RTS-only change, then DTR reasserted while the port stays open.
+    hostlink_line_state(&session, true, fifo_flush, &fifo);
+    hostlink_line_state(&session, true, fifo_flush, &fifo);
+    CHECK(session.count == 1 && session.dtr);
+    CHECK(fifo.n == sizeof ping - 3);
+    hostlink_set_session(&link, session.count, true);
+    hostlink_feed(&link, fifo.b, fifo.n, 1001, on_packet, &log);
+    // The PING completes, and both PONGs go out.
+    CHECK(log.packets == 1 && log.last_type == PROTO_TYPE_PING);
+    uint8_t out[2 * TXQ_ITEM_MAX];
+    const size_t sent = drain(&link.tx, sizeof out, out);
+    CHECK(count_packets(out, sent, PROTO_TYPE_PONG) == 2);
+}
+
+static void test_dtr_edges_count_sessions(void) {
+    static fake_fifo_t fifo;
+    usb_session_t session = {.count = 0, .dtr = false};
+    const uint8_t stale[] = {1, 2, 3};
+    // DTR low -> low (RTS only while closed) is no boundary.
+    fifo.n = 0;
+    fifo_put(&fifo, stale, sizeof stale);
+    hostlink_line_state(&session, false, fifo_flush, &fifo);
+    CHECK(session.count == 0 && fifo.n == sizeof stale);
+    // Open: low -> high.
+    hostlink_line_state(&session, true, fifo_flush, &fifo);
+    CHECK(session.count == 1 && session.dtr && fifo.n == 0);
+    // Close: high -> low.
+    fifo_put(&fifo, stale, sizeof stale);
+    hostlink_line_state(&session, false, fifo_flush, &fifo);
+    CHECK(session.count == 2 && !session.dtr && fifo.n == 0);
+}
+
+static void test_usb_reset_ends_session(void) {
+    static fake_fifo_t fifo;
+    fifo.n = 0;
+    usb_session_t session = {.count = 1, .dtr = true};
+    packet_log_t log = connected_link();
+    uint8_t ping[PROTO_HEADER_LEN + PROTO_CRC_LEN];
+    proto_encode(PROTO_TYPE_PING, NULL, 0, ping);
+    hostlink_feed(&link, ping, 3, 1000, on_packet, &log);
+    // A USB reset or unplug: TinyUSB drops DTR without a line state call.
+    hostlink_usb_reset(&session);
+    CHECK(session.count == 2 && !session.dtr);
+    // After the new enumeration the host raises DTR again: a new session,
+    // even when the main loop never saw the port closed.
+    hostlink_line_state(&session, true, fifo_flush, &fifo);
+    CHECK(session.count == 3 && session.dtr);
+    hostlink_set_session(&link, session.count, true);
+    hostlink_feed(&link, ping + 3, sizeof ping - 3, 1001, on_packet, &log);
+    CHECK(log.packets == 0);
 }
 
 static void test_self_test_steps(void) {
@@ -594,6 +658,9 @@ int main(void) {
     RUN_TEST(test_held_reads_do_not_time_out);
     RUN_TEST(test_held_input_after_expiry_resets_parser);
     RUN_TEST(test_reconnect_drops_stale_fifo_bytes);
+    RUN_TEST(test_same_dtr_keeps_session);
+    RUN_TEST(test_dtr_edges_count_sessions);
+    RUN_TEST(test_usb_reset_ends_session);
     RUN_TEST(test_self_test_steps);
     return test_failures ? 1 : 0;
 }

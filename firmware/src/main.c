@@ -28,8 +28,9 @@
 #define WATCHDOG_TIMEOUT_MS 1000
 
 static hostlink_t link;
-// Counts the USB sessions; the USB stack moves it on in tud_cdc_line_state_cb.
-static volatile uint32_t usb_session;
+// Counts the USB sessions; the USB stack moves it on in tud_cdc_line_state_cb
+// on a DTR edge, and in tud_mount_cb and tud_umount_cb.
+static volatile usb_session_t usb_session;
 static frame_watch_t frames;
 static time_sync_t clock_sync;
 // The latest measured refresh rate, reported in INFO; 0 until measured.
@@ -150,15 +151,29 @@ static void flush_rx(void *ctx) {
     tud_cdc_read_flush();
 }
 
-// TinyUSB calls this from tud_task when the host opens or closes the port,
-// before it takes any data that the host sends after that. Dropping the old
-// session's unread bytes here, under the SDK's USB lock, keeps them from
-// reaching the next session's parser.
+// TinyUSB calls this from tud_task when the control line state changes,
+// before it takes any data that the host sends after that. On a DTR edge
+// (the host opens or closes the port), dropping the old session's unread
+// bytes here, under the SDK's USB lock, keeps them from reaching the next
+// session's parser. An RTS-only change keeps the session.
+//
+// Known limitation: a reply from the old session can reach a new connection
+// if it reopens between a read and the reply write; the host discards
+// everything it receives before INFO (SPEC §4.4).
 void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
     (void)itf;
-    (void)dtr;
     (void)rts;
-    hostlink_line_state(&usb_session, flush_rx, NULL);
+    hostlink_line_state(&usb_session, dtr, flush_rx, NULL);
+}
+
+// A USB reset or unplug drops DTR without a line state change. TinyUSB runs
+// tud_mount_cb after a reset and tud_umount_cb after an unplug.
+void tud_mount_cb(void) {
+    hostlink_usb_reset(&usb_session);
+}
+
+void tud_umount_cb(void) {
+    hostlink_usb_reset(&usb_session);
 }
 
 // Records the USB session and whether the host has the port open. tud_task,
@@ -166,7 +181,7 @@ void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
 // touches USB), so with interrupts off the session cannot change between this
 // sample and a read in the same critical section.
 static void sample_session(void) {
-    hostlink_set_session(&link, usb_session, tud_cdc_connected());
+    hostlink_set_session(&link, usb_session.count, tud_cdc_connected());
 }
 
 static void follow_session(void) {
