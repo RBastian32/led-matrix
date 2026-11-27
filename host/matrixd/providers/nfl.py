@@ -22,6 +22,14 @@ STANDINGS_URL = f"{_SITE}/v2/sports/football/nfl/standings?level=3"
 LIVE_POLL_S = 30  # the scoreboard while a game is on
 IDLE_POLL_S = 15 * 60
 
+_PLAY_LABELS = {
+    "OFFICIAL TIMEOUT": "OFF TO",
+    "PASS INCOMPLETION": "INC",
+    "PASS RECEPTION": "PASS",
+    "REC": "PASS",
+    "RUSH": "RUN",
+}
+
 
 def _dict(value) -> dict:
     return value if isinstance(value, dict) else {}
@@ -98,13 +106,39 @@ def _channel(competition: dict) -> str | None:
     return None
 
 
+def _bounded_int(value, maximum: int) -> int | None:
+    number = _int(value) if isinstance(value, (int, str)) else None
+    return number if number is not None and 0 <= number <= maximum else None
+
+
+def _yard_text(value) -> str | None:
+    label = " ".join((_text(value) or "").upper().split())
+    return label if re.fullmatch(r"(?:[A-Z]{2,3} )?[0-9]{1,2}", label) else None
+
+
+def _last_play(value) -> dict | None:
+    play = _dict(value)
+    play_type = _dict(play.get("type"))
+    for key in ("abbreviation", "text"):
+        label = " ".join((_text(play_type.get(key)) or "").upper().split())
+        if re.fullmatch(r"[A-Z0-9]+(?:[ -][A-Z0-9]+)*", label):
+            yards = play.get("statYardage")
+            return {
+                "kind": _PLAY_LABELS.get(label, label),
+                "yards": _int(yards) if isinstance(yards, (int, str)) else None,
+            }
+    return None
+
+
 def _game(event) -> dict | None:
     """One game of the scoreboard or a schedule, or None if event is not one.
 
     keys: id, kickoff (aware datetime), state ("pre", "in" or "post"), period
     (5 and up is overtime), clock, detail (ESPN's short text, such as
     "Halftime"), week, channel, home and away (each: id, abbr, score, color, alt_color,
-    record), possession ("home" or "away"), down_distance, red_zone.
+    record), possession ("home" or "away"), down_distance, red_zone,
+    home_timeouts, away_timeouts, yard_text, yard_line (0 at the home goal line,
+    100 at the away goal line), and last_play (kind, yards).
     """
     event = _dict(event)
     competitions = _list(event.get("competitions"))
@@ -138,6 +172,11 @@ def _game(event) -> dict | None:
         ),
         "down_distance": _text(situation.get("downDistanceText")),
         "red_zone": situation.get("isRedZone") is True,
+        "home_timeouts": _bounded_int(situation.get("homeTimeouts"), 3),
+        "away_timeouts": _bounded_int(situation.get("awayTimeouts"), 3),
+        "yard_text": _yard_text(situation.get("possessionText")),
+        "yard_line": _bounded_int(situation.get("yardLine"), 100),
+        "last_play": _last_play(situation.get("lastPlay")),
     }
 
 

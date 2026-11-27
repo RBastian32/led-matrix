@@ -101,6 +101,131 @@ def test_live_scores_fit_with_possession_dot(away, home):
     )
 
 
+def test_live_three_digit_scores_fit_beside_timeouts_and_possession():
+    ctx = Context(32, 16, NOW)
+    game = GAME | {
+        "away": {"abbr": "JAX", "score": 999},
+        "home": {"abbr": "DAL", "score": 888},
+        "away_timeouts": 3,
+        "home_timeouts": 2,
+        "red_zone": True,
+    }
+    frame = NflLive("PHI").render_game(ctx, game)
+    expected = ctx.canvas()
+    for y, side, dots in ((1, "away", (1, 3, 5)), (8, "home", (9, 11))):
+        team = game[side]
+        color = team_color(team)
+        text(expected, 4, y, team["abbr"], TINY, color)
+        text(expected, 18, y, str(team["score"]), TINY, color)
+        for dot in dots:
+            expected.putpixel((30, dot), WHITE)
+    expected.putpixel((2, 3), WHITE)
+    bounds = (1, 1, 31, 15)
+    assert frame.crop(bounds).tobytes() == expected.crop(bounds).tobytes()
+    assert frame.getpixel((31, 3)) == (255, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("yard", "possession", "marker", "red_zone", "shown"),
+    [
+        (0, "home", 2, False, "RUN +100"),
+        (50, "home", 16, True, "RUN+100"),
+        (100, "home", 29, True, "RUN+100"),
+        (100, "away", 2, True, "RUN+100"),
+    ],
+)
+def test_live_field_details_fit_at_full_width(
+    yard, possession, marker, red_zone, shown
+):
+    ctx = Context(32, 16, NOW, 10)
+    game = GAME | {
+        "yard_text": "DAL 49",
+        "yard_line": yard,
+        "possession": possession,
+        "last_play": {"kind": "RUN", "yards": 100},
+        "red_zone": red_zone,
+    }
+    frame = NflLive("PHI").render_game(ctx, game)
+    expected = ctx.canvas()
+    inset = int(red_zone)
+    for y, label in ((1, "DAL 49"), (9, shown)):
+        assert text_width(label, TINY) <= ctx.width - 2 * inset
+        assert all(char in TINY.glyphs for char in label)
+        text(expected, 16, y, label, TINY, WHITE, "center")
+    for x in range(2, 30):
+        expected.putpixel((x, 7), WHITE if x == marker else (0, 80, 0))
+    bounds = (inset, inset, ctx.width - inset, ctx.height - inset)
+    assert frame.crop(bounds).tobytes() == expected.crop(bounds).tobytes()
+    if red_zone:
+        assert frame.getpixel((0, 7)) == (255, 0, 0)
+        assert frame.getpixel((31, 10)) == (255, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("details", "expected_rows"),
+    [
+        ({"yard_text": "50"}, [(1, "50")]),
+        ({"last_play": {"kind": "SACK", "yards": None}}, [(9, "SACK")]),
+        ({"last_play": {"kind": "PASS", "yards": -19}}, [(9, "PASS -19")]),
+        ({"last_play": {"kind": "NO PLAY", "yards": 5}}, [(9, "NO PLAY")]),
+        ({"yard_text": "50", "yard_line": 50, "possession": None}, [(1, "50")]),
+        (
+            {"yard_text": "50", "last_play": {"kind": "UNKNOWN PLAY TYPE"}},
+            [(1, "50")],
+        ),
+    ],
+)
+def test_live_field_page_omits_missing_details(details, expected_rows):
+    ctx = Context(32, 16, NOW, 10)
+    frame = NflLive("PHI").render_game(ctx, GAME | details)
+    expected = ctx.canvas()
+    for y, label in expected_rows:
+        text(expected, 16, y, label, TINY, WHITE, "center")
+    assert frame.tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"yard_line": 50, "possession": None},
+        {"last_play": {"kind": "UNKNOWN PLAY TYPE"}},
+        {"last_play": {"kind": "FG BLOCK"}, "red_zone": True},
+    ],
+)
+def test_live_rotation_skips_field_page_without_drawable_details(details):
+    game = GAME | details
+    ctx = Context(32, 16, NOW, 16, nfl_scoreboard={"games": [game]})
+    live = NflLive("PHI", page_seconds=8)
+    assert live.live_seconds(ctx) == 20
+    assert live.render(ctx).tobytes() == live.render(replace(ctx, elapsed=0)).tobytes()
+
+
+@pytest.mark.parametrize("changes", [{"detail": "Halftime"}, {"state": "post"}])
+def test_live_field_page_does_not_replace_halftime_or_final(changes):
+    ctx = Context(32, 16, NOW, 15)
+    game = GAME | changes
+    live = NflLive("PHI")
+    assert live.render_game(ctx, game | {"yard_line": 30}).tobytes() == (
+        live.render_game(ctx, game).tobytes()
+    )
+
+
+def test_live_rotation_gives_the_field_page_its_configured_time():
+    game = GAME | {"yard_text": "DAL 49"}
+    provider = SimpleNamespace(fetch=lambda: {"games": [game]}, stale=False)
+    entries = build_entries(["clock"], {"nfl_live_page": 8}, 24, print, nfl_team="PHI")
+    rotation = Rotation(
+        entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print
+    )
+    rotation.render(0)
+    ctx = Context(32, 16, NOW)
+    expected = ctx.canvas()
+    text(expected, 16, 1, "DAL 49", TINY, WHITE, "center")
+    assert rotation.render(16).tobytes() == expected.tobytes()
+    assert rotation.render(23.9).tobytes() == expected.tobytes()
+    assert rotation.render(24).tobytes() == entries[0].screen.render(ctx).tobytes()
+
+
 @pytest.mark.parametrize(
     ("changes", "home", "home_score", "status", "status_y"),
     [
