@@ -165,14 +165,32 @@ def test_scoreboard_live_game(espn, providers):
 
 
 @pytest.mark.parametrize(
-    ("capture", "possession", "yard_text", "yard_line", "marker", "kind", "yards", "label"),
+    (
+        "capture",
+        "possession",
+        "yard_text",
+        "yard_line",
+        "marker",
+        "kind",
+        "yards",
+        "label",
+    ),
     [
         ("nfl_live_scoreboard", "home", "DEN 46", 54, 17, "RUN", 4, "RUN +4"),
         ("nfl_live_away_scoreboard", "away", "DEN 5", 95, 3, "INC", 0, "INC +0"),
     ],
 )
 def test_captured_live_scoreboard_reaches_the_panel(
-    espn, providers, capture, possession, yard_text, yard_line, marker, kind, yards, label
+    espn,
+    providers,
+    capture,
+    possession,
+    yard_text,
+    yard_line,
+    marker,
+    kind,
+    yards,
+    label,
 ):
     espn.data["nfl_scoreboard"] = fixture(capture)
     scoreboard = read(providers, "nfl_scoreboard")

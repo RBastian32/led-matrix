@@ -134,7 +134,9 @@ def test_live_three_digit_scores_fit_beside_timeouts_and_possession():
         (100, "away", 2, True, "RUN+100"),
     ],
 )
-def test_live_field_details_fit_at_full_width(yard, possession, marker, red_zone, shown):
+def test_live_field_details_fit_at_full_width(
+    yard, possession, marker, red_zone, shown
+):
     ctx = Context(32, 16, NOW, 10)
     game = GAME | {
         "yard_text": "DAL 49",
