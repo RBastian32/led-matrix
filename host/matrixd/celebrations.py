@@ -8,7 +8,7 @@ from matrixd.render.canvas import new_canvas
 from matrixd.render.fonts import NORMAL, SMALL
 from matrixd.render.text import text, text_width
 from matrixd.screens.base import WHITE
-from matrixd.screens.nfl_live import game_key
+from matrixd.screens.nfl_live import identity, same_game
 from matrixd.screens.nfl_next import EAGLES_GREEN, EAGLES_SILVER
 
 FPS = 30
@@ -64,46 +64,44 @@ class ScoreWatch:
 
     def __init__(self, team: str):
         self.team = team
-        self._last: tuple | None = None  # (game, {side: score})
-        # Sides whose try is still to come, and the game clock at the touchdown.
-        self._after_td: set[str] = set()
-        self._td_time: tuple | None = None
+        self._game: dict | None = None  # identity() of the game being watched
+        self._scores: dict = {}  # side -> score
+        self._after_td: set[str] = set()  # sides whose latest score was a touchdown
+        self._seen = False  # whether a change since the last read counts
 
     def update(self, game: dict | None) -> list[str]:
         """The celebrations for what changed, the favorite's first.
 
-        None for `game` (no data, or stale data) forgets the score, so the next
-        game seen is a first sight.
+        None for `game` (no data, or stale data) makes the next read a first
+        sight, whose changes are not celebrated.
         """
         if game is None:
-            self._last = None
+            self._seen = False
             return []
-        key = game_key(game)
+        if self._game is None or not same_game(self._game, game):
+            self._scores, self._seen = {}, False
+            self._after_td.clear()
+        self._game = identity(game, self._game)
         teams = {side: game.get(side) or {} for side in ("away", "home")}
         scores = {side: team.get("score") for side, team in teams.items()}
-        last, self._last = self._last, (key, scores)
-        if last is None or last[0] != key:
-            self._after_td.clear()
-            return []
-        # The try is untimed: once the clock has moved, it is over.
-        game_time = game.get("period"), game.get("clock")
-        if game_time != self._td_time:
-            self._after_td.clear()
-        changes = {
-            side: new - last[1][side]
-            for side, new in scores.items()
-            if None not in (new, last[1][side]) and new != last[1][side]
-        }
+        last, self._scores = self._scores, scores
+        seen, self._seen = self._seen, True
         found = []  # (is the opponent's, kind): the favorite's sorts first
-        for side, points in changes.items():
+        for side, new in scores.items():
+            old = last.get(side)
+            if None in (new, old) or new == old:
+                continue
+            points = new - old
             kind = _BY_POINTS.get(points)
-            if kind and not (side in self._after_td and points in (1, 2)):
+            # After a touchdown, +2 is the try, whenever it shows up.
+            if kind and not (points == 2 and side in self._after_td):
                 ours = teams[side].get("abbr") == self.team
                 found.append((not ours, kind if ours else "opponent"))
-        if changes:  # Any score ends an earlier try.
-            self._after_td = {side for side, points in changes.items() if points == 6}
-            self._td_time = game_time  # 7 and 8 already include the try
-        return [kind for _, kind in sorted(found)]
+            if points == 6:  # 7 and 8 already include the try
+                self._after_td.add(side)
+            else:
+                self._after_td.discard(side)
+        return [kind for _, kind in sorted(found)] if seen else []
 
 
 class Celebration:

@@ -18,7 +18,7 @@ from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
 from matrixd.screens.local_ai import LocalAi
 from matrixd.screens.nfl_live import PAGE_SECONDS as NFL_LIVE_PAGE_SECONDS
-from matrixd.screens.nfl_live import NflLive, NflSlate, game_key
+from matrixd.screens.nfl_live import NflLive, NflSlate, identity, same_game
 from matrixd.screens.nfl_next import PAGE_SECONDS as NFL_PAGE_SECONDS
 from matrixd.screens.nfl_next import NflNext
 from matrixd.screens.vitals import PAGE_SECONDS, Vitals
@@ -136,7 +136,7 @@ class Rotation:
         )
         self._live = self._live_entries[0].screen if self._live_entries else None
         self._in_live_rotation = False
-        self._game_key: tuple | None = None
+        self._game: dict | None = None  # identity() of the live game
         self._final: tuple[dict, float] | None = None
         self._scores = (
             ScoreWatch(self._live.team)
@@ -221,7 +221,12 @@ class Rotation:
                 return None
             self._celebration = Celebration(self._waiting.pop(0), *self.size), elapsed
         celebration, start = self._celebration
-        self._index, self._since = 0, None  # then a fresh turn
+        # Then a fresh turn; after a walk-off, of the final score.
+        self._index, self._since = 0, None
+        if self._final:
+            self._index = next(
+                i for i, e in enumerate(self.entries) if e.screen is self._live
+            )
         return celebration.draw(elapsed - start, self._quiet(ctx.now))
 
     def _quiet(self, now: datetime) -> bool:
@@ -236,13 +241,13 @@ class Rotation:
         if self._final and elapsed >= self._final[1]:
             self._final = None
         if live:
-            self._game_key = game_key(live)
+            self._game = identity(live, self._game)
             self._final = None
-        elif self._game_key is not None and not ctx.nfl_scoreboard_stale:
+        elif self._game is not None and not ctx.nfl_scoreboard_stale:
             for game in self._live.favorite_games(ctx):
-                if game.get("state") == "post" and game_key(game) == self._game_key:
+                if game.get("state") == "post" and same_game(self._game, game):
                     self._final = game, elapsed + 30 * 60
-                    self._game_key = None
+                    self._game = None
                     break
 
     def freeze(self) -> None:

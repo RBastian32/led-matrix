@@ -65,9 +65,26 @@ def _down(game, width):
     return ""
 
 
-def game_key(game: dict) -> tuple:
-    """What tells one game from another."""
-    return (game["id"],) if game.get("id") else (game.get("kickoff"),)
+_IDENTITY = ("id", "kickoff")
+
+
+def same_game(a: dict, b: dict) -> bool:
+    """Whether two reads are of one game.
+
+    Every field is optional (SPEC §5.4): the ids decide, else the kickoffs, and
+    reads that share neither are taken to match.
+    """
+    for key in _IDENTITY:
+        if a.get(key) and b.get(key):
+            return a[key] == b[key]
+    return True
+
+
+def identity(game: dict, known: dict | None = None) -> dict:
+    """What tells `game` from another, keeping what an earlier read of it had."""
+    if known is None or not same_game(known, game):
+        known = {}
+    return {key: game.get(key) or known.get(key) for key in _IDENTITY}
 
 
 def _score(team):

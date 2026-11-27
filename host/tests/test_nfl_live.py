@@ -267,8 +267,10 @@ def test_score_that_ends_the_game_is_celebrated():
     provider.game = GAME | {"state": "post", "away": {"abbr": "PHI", "score": 24}}
     rotation.render(1)
     assert rotation.celebrating
-    rotation.render(10)
+    frame = rotation.render(1 + Celebration("fg", 32, 16).seconds)
     assert not rotation.celebrating
+    final = NflLive("PHI").render_game(Context(32, 16, NOW), provider.game)
+    assert frame.tobytes() == final.tobytes()
 
 
 def test_another_favorite_gets_no_celebration():
@@ -293,19 +295,82 @@ def _scored(away, home, **changes):
 @pytest.mark.parametrize(
     "plays",
     [
-        # Another score comes between the touchdown and the safety.
-        [(6, 3, "7:42", ["opponent"]), (8, 3, "7:42", ["safety"])],
-        # The try is missed, and the safety comes after more play.
-        [(6, 0, "7:30", []), (8, 0, "6:10", ["safety"])],
-        [(8, 0, "6:10", ["safety"])],
+        # The two-point try, however late the clock says it is.
+        [(8, 0, 2, "7:23", [])],
+        [(8, 0, 3, "6:10", [])],
+        [(8, 0, 2, None, [])],
+        # The other team's score does not end the wait for the try.
+        [(6, 3, 2, "7:30", ["opponent"]), (8, 3, 2, "7:30", [])],
+        # The team's own next score does.
+        [(7, 0, 2, "7:30", []), (9, 0, 2, "6:10", ["safety"])],
+        [(9, 0, 2, "6:10", ["fg"]), (11, 0, 2, "5:00", ["safety"])],
     ],
 )
-def test_conversion_suppression_ends_with_the_try(plays):
+def test_plus_two_after_a_touchdown_is_the_try(plays):
+    watch = ScoreWatch("PHI")
+    watch.update(_scored(0, 0, period=2, clock="7:30"))
+    assert watch.update(_scored(6, 0, period=2, clock="7:30")) == ["td"]
+    for away, home, period, clock, kinds in plays:
+        game = _scored(away, home, period=period, clock=clock)
+        assert watch.update(game) == kinds
+
+
+def test_safety_after_a_touchdown_with_its_extra_point():
     watch = ScoreWatch("PHI")
     watch.update(_scored(0, 0))
-    assert watch.update(_scored(6, 0)) == ["td"]
-    for away, home, clock, kinds in plays:
-        assert watch.update(_scored(away, home, clock=clock)) == kinds
+    assert watch.update(_scored(7, 0)) == ["td"]
+    assert watch.update(_scored(9, 0)) == ["safety"]
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        # The try is still to come when the data returns.
+        [(6, []), (8, [])],
+        # The touchdown happened during the outage.
+        [(12, []), (14, [])],
+        # The try happened during the outage, so this is a safety.
+        [(7, []), (9, ["safety"])],
+    ],
+)
+def test_the_try_is_remembered_across_stale_data(reads):
+    watch = ScoreWatch("PHI")
+    watch.update(_scored(0, 0))
+    watch.update(_scored(6, 0))
+    assert watch.update(None) == []
+    for away, kinds in reads:
+        assert watch.update(_scored(away, 0)) == kinds
+
+
+@pytest.mark.parametrize("omitted", [{0}, {1}, {2}, {0, 1}, {1, 2}])
+def test_missing_game_id_drops_no_score(omitted):
+    watch = ScoreWatch("PHI")
+    found = [
+        watch.update(_scored(away, 0, id=None if read in omitted else "eagles"))
+        for read, away in enumerate((0, 3, 3))
+    ]
+    assert found == [[], ["fg"], []]
+
+
+def test_another_game_id_after_a_missing_one_is_a_first_sight():
+    watch = ScoreWatch("PHI")
+    watch.update(_scored(0, 0))
+    watch.update(_scored(0, 0, id=None))
+    assert watch.update(_scored(3, 0, id="next")) == []
+
+
+@pytest.mark.parametrize(("live_id", "final_id"), [("eagles", None), (None, "eagles")])
+def test_walk_off_with_a_missing_game_id(live_id, final_id):
+    rotation, provider = _scoring_rotation()
+    provider.game = _scored(21, 17, id=live_id)
+    rotation.render(0)
+    provider.game = _scored(24, 17, id=final_id, state="post")
+    frame = rotation.render(1)
+    assert rotation.celebrating
+    assert frame.tobytes() == Celebration("fg", 32, 16).draw(0).tobytes()
+    frame = rotation.render(1 + Celebration("fg", 32, 16).seconds)
+    final = NflLive("PHI").render_game(Context(32, 16, NOW), provider.game)
+    assert frame.tobytes() == final.tobytes()
 
 
 def test_both_teams_scoring_between_reads_celebrates_both():
