@@ -1,9 +1,12 @@
 """The clock, vitals and local_ai screens on the 32x16 panel (SPEC §5.6)."""
 
+import io
+import json
 from datetime import datetime
 
 import pytest
 from matrixd.providers.gpu import NO_GPU
+from matrixd.providers.ollama import OllamaProvider
 from matrixd.render.canvas import new_canvas
 from matrixd.render.fonts import TINY
 from matrixd.render.text import text
@@ -203,6 +206,25 @@ def test_local_ai_shows_the_largest_model():
 )
 def test_local_ai_renders_a_model_with_odd_fields(entry):
     LocalAi().render(context(ollama=models(entry)))
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        # a string size next to an integer one, which max() cannot compare
+        [{"name": "a", "size": GIB}, {"name": "b", "size": "4 GB"}],
+        # a string size_vram, which the no-GPU sum() cannot add
+        [{"name": "a", "size_vram": GIB}, {"name": "b", "size_vram": "4 GB"}],
+    ],
+)
+def test_local_ai_renders_ollama_replies_with_invalid_sizes(entries):
+    reply = io.BytesIO(json.dumps({"models": entries}).encode())
+    provider = OllamaProvider(
+        urlopen=lambda url, timeout: reply, submit=lambda job: job()
+    )
+    ctx = context(gpu=NO_GPU_READING, ollama=provider.fetch())
+    assert len(ctx.models) == 2
+    LocalAi().render(ctx)
 
 
 @pytest.mark.parametrize(

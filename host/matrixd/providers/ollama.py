@@ -54,10 +54,15 @@ def get(url: str, timeout: float) -> io.BytesIO:
         connection.close()
 
 
+def _size(value) -> int | None:
+    """value if it is a byte count, else None."""
+    return value if type(value) is int and value >= 0 else None
+
+
 class OllamaProvider(Provider):
     """fetch() -> {"models": [{"name", "size", "size_vram"}, ...]}.
 
-    Sizes are bytes; a missing one is None. After a failed read, such as an
+    Sizes are bytes; a missing or invalid one is None. After a failed read, such as an
     unreachable server, there are no models.
     """
 
@@ -86,8 +91,8 @@ class OllamaProvider(Provider):
             "models": [
                 {
                     "name": model.get("name") or model.get("model"),
-                    "size": model.get("size"),
-                    "size_vram": model.get("size_vram"),
+                    "size": _size(model.get("size")),
+                    "size_vram": _size(model.get("size_vram")),
                 }
                 for model in models
                 if isinstance(model, dict)

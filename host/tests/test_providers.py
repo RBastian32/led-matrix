@@ -557,6 +557,16 @@ def test_ollama_missing_fields(clock, data, models):
     assert not provider.stale
 
 
+@pytest.mark.parametrize("size", ["4 GB", True, -1, 1.5, float("nan"), [], {}])
+def test_ollama_invalid_sizes_are_unknown(clock, size):
+    entry = {"name": "m", "size": size, "size_vram": size}
+    provider, _ = ollama_source(clock, data={"models": [entry]})
+    assert provider.fetch() == {
+        "models": [{"name": "m", "size": None, "size_vram": None}]
+    }
+    assert not provider.stale
+
+
 @pytest.mark.parametrize(
     "body",
     [
