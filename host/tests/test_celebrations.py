@@ -4,6 +4,7 @@ import pytest
 from matrixd import protocol
 from matrixd.celebrations import PREVIEW_OPPONENT, Celebration
 from matrixd.render.canvas import new_canvas, pixels
+from matrixd.render.color import ensure_visible
 from matrixd.render.fonts import NORMAL, SMALL
 from matrixd.render.text import text, text_width
 from matrixd.screens.base import WHITE
@@ -59,6 +60,15 @@ def test_safety_ends_with_safety_and_2_points(color):
         assert frame("safety", at, color).tobytes() == expected.tobytes()
 
 
+@pytest.mark.parametrize("color", [(0, 0, 0), (0, 0, 60)])
+def test_the_result_words_stay_legible_in_a_dark_colour(color):
+    visible = ensure_visible(bytes(color).hex())
+    expected = lines((4, "GOOD!", NORMAL, visible))
+    assert frame("fg", 2, color).tobytes() == expected.tobytes()
+    expected = lines((1, "SAFETY", SMALL, visible), (9, "+2", SMALL, WHITE))
+    assert frame("safety", 2, color).tobytes() == expected.tobytes()
+
+
 @pytest.mark.parametrize("kind", ["fg", "safety"])
 def test_the_scenes_move_in_the_teams_colour_and_do_not_flash(kind):
     celebration = Celebration(kind, 32, 16, GREEN)
@@ -83,6 +93,16 @@ def test_the_football_arcs_between_the_uprights():
     assert min(tops) < tops[-1] < tops[0]  # up, then coming down
     # It ends above the crossbar (row 9), between the uprights (24 and 30).
     assert all(24 < x < 30 and y < 9 for x, y in spots[-1])
+
+
+def test_the_field_goal_fits_a_narrower_canvas():
+    ball, posts = (200, 100, 30), (255, 200, 0)
+    scene = Celebration("fg", 24, 16, GREEN)
+    spots = [where(scene.draw(n / 30), ball) for n in range(45)]
+    assert all(spots)
+    # Both uprights are on the canvas, and the ball ends between them.
+    assert {x for x, y in where(scene.draw(0), posts) if y == 0} == {16, 22}
+    assert all(16 < x < 22 and y < 9 for x, y in spots[-1])
 
 
 def test_the_tackler_reaches_the_carrier_in_the_end_zone():
@@ -116,6 +136,15 @@ def test_opponent_pulse_shows_who_scored_and_the_new_score(opponent):
 def test_what_is_missing_of_the_opponent_is_left_out(opponent, label):
     expected = lines((4, label, NORMAL, WHITE), canvas=red_screen())
     assert frame("opponent", 0, opponent=opponent).tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("eagle", [False, True])
+def test_a_label_too_wide_for_the_canvas_is_left_out(eagle):
+    options = {"eagle": eagle, "opponent": ("Washington", 21)}
+    canvas = new_canvas(32, 16) if eagle else red_screen()
+    expected = lines((4, "21", NORMAL, WHITE), canvas=canvas)
+    at = 2 if eagle else 0
+    assert frame("opponent", at, **options).tobytes() == expected.tobytes()
 
 
 def test_an_unknown_opponent_still_pulses():

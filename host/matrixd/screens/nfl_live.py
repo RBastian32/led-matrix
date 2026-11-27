@@ -113,6 +113,22 @@ def identity(game: dict, known: dict | None = None) -> dict:
     }
 
 
+def fill_abbrs(game: dict, known: dict) -> dict:
+    """`game`, with the abbreviations it lacks if it is the `known` game.
+
+    It is that game if nothing rules it out, and the id or a team says so.
+    """
+    shared = (game.get("id") and game.get("id") == known.get("id")) or any(
+        _abbr(game, side) and _abbr(game, side) == _abbr(known, side) for side in SIDES
+    )
+    if not (shared and same_game(known, game)):
+        return game
+    return game | {
+        side: (game.get(side) or {}) | {"abbr": _abbr(game, side) or _abbr(known, side)}
+        for side in SIDES
+    }
+
+
 def _score(team):
     score = team.get("score")
     return "-" if score is None else str(score)

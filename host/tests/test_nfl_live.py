@@ -321,6 +321,44 @@ def test_the_opponent_is_named_when_a_read_lacks_its_abbreviation():
     assert watch.update(nameless) == ["fg"]
 
 
+def _nameless(away, home, **changes):
+    """A read that lacks the favorite's abbreviation."""
+    return _scored(away, home, **changes) | {"away": {"score": away}}
+
+
+@pytest.mark.parametrize(("score", "kind"), [((3, 0), "fg"), ((0, 7), "opponent")])
+@pytest.mark.parametrize("state", ["in", "post"])
+@pytest.mark.parametrize("scores_on", ["the partial read", "the next read"])
+def test_a_read_without_the_favorites_abbreviation_drops_no_score(
+    score, kind, state, scores_on
+):
+    rotation, provider = _scoring_rotation()
+    provider.game = _scored(0, 0)
+    rotation.render(0)
+    first = score if scores_on == "the partial read" else (0, 0)
+    provider.game = _nameless(*first, state=state)
+    rotation.render(1)
+    assert rotation.celebrating == (first == score)
+    provider.game = _scored(*score, state=state)
+    frame = rotation.render(1.5)
+    assert rotation.celebrating
+    since = 0.5 if first == score else 0
+    expected = Celebration(kind, 32, 16, OURS, opponent=("DAL", 7))
+    assert frame.tobytes() == expected.draw(since).tobytes()
+    # Once only.
+    rotation.render(10)
+    rotation.render(20)
+    assert not rotation.celebrating
+
+
+def test_the_live_screen_stays_through_a_read_without_the_abbreviation():
+    rotation, provider = _scoring_rotation()
+    provider.game = _scored(21, 17)
+    full = rotation.render(0).tobytes()
+    provider.game = _nameless(21, 17)
+    assert rotation.render(1).tobytes() == full
+
+
 def test_a_waiting_celebration_keeps_the_score_it_was_called_for():
     rotation, provider = _scoring_rotation()
     provider.game = _scored(0, 0)

@@ -5,6 +5,7 @@ import math
 from PIL import Image, ImageDraw
 
 from matrixd.render.canvas import new_canvas
+from matrixd.render.color import ensure_visible
 from matrixd.render.fonts import NORMAL, SMALL
 from matrixd.render.text import text, text_width
 from matrixd.screens.base import WHITE
@@ -93,6 +94,11 @@ def _sprite(draw, left, top, art, colors):
 
 def _fit(canvas, label):
     return NORMAL if text_width(label, NORMAL) <= canvas.width - 2 else SMALL
+
+
+def _legible(color):
+    """`color`, brightened if a word in it would not show on black."""
+    return ensure_visible(bytes(color).hex())
 
 
 def _centred(canvas, y, label, font, color):
@@ -212,12 +218,14 @@ class Celebration:
                 self._kick(canvas, elapsed / _SCENE_SECONDS)
             else:
                 top = (canvas.height - NORMAL.height) // 2
-                _centred(canvas, top, "GOOD!", _fit(canvas, "GOOD!"), self.color)
+                font = _fit(canvas, "GOOD!")
+                _centred(canvas, top, "GOOD!", font, _legible(self.color))
         elif self.kind == "safety":
             if in_scene:
                 self._tackle(canvas, elapsed)
             else:
-                _centred(canvas, 1, "SAFETY", _fit(canvas, "SAFETY"), self.color)
+                font = _fit(canvas, "SAFETY")
+                _centred(canvas, 1, "SAFETY", font, _legible(self.color))
                 _centred(canvas, 9, "+2", SMALL, WHITE)
         elif self._mourns:
             if in_scene:
@@ -235,8 +243,12 @@ class Celebration:
         return canvas
 
     def _opponent_score(self, canvas: Image.Image) -> None:
-        """The abbreviation above the score, leaving out what is unknown."""
+        """The abbreviation above the score.
+
+        What is unknown, or too wide for the canvas, is left out.
+        """
         rows = [str(value) for value in self.opponent if value is not None]
+        rows = [r for r in rows if text_width(r, _fit(canvas, r)) <= canvas.width - 2]
         pitch = NORMAL.height + 1
         top = (canvas.height - (len(rows) * pitch - 1)) // 2
         for row, label in enumerate(rows):
@@ -246,12 +258,14 @@ class Celebration:
         """The ball arcs from the kicker over the crossbar."""
         draw = ImageDraw.Draw(canvas)
         draw.line((0, 15, canvas.width - 1, 15), _FIELD)
-        for post in (24, 30):
+        right = canvas.width - 2  # the goalposts stand at the right edge
+        left, middle = right - 6, right - 3
+        for post in (left, right):
             draw.line((post, 0, post, 9), _POSTS)
-        draw.line((24, 9, 30, 9), _POSTS)
-        draw.line((27, 10, 27, 14), _POSTS)
+        draw.line((left, 9, right, 9), _POSTS)
+        draw.line((middle, 10, middle, 14), _POSTS)
         _sprite(draw, 0, 7, _PLAYER, {"#": self.color})
-        x = round(5 + 22 * progress)
+        x = round(5 + (middle - 5) * progress)
         y = round(13 - 9 * progress - 24 * progress * (1 - progress))
         draw.rectangle((x - 1, y, x + 1, y + 1), fill=_BALL)
 

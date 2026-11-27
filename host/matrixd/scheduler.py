@@ -21,6 +21,7 @@ from matrixd.screens.nfl_live import PAGE_SECONDS as NFL_LIVE_PAGE_SECONDS
 from matrixd.screens.nfl_live import (
     NflLive,
     NflSlate,
+    fill_abbrs,
     identity,
     keep_scores,
     same_game,
@@ -180,6 +181,8 @@ class Rotation:
 
     def render(self, elapsed: float) -> Image.Image:
         base, failed = self.poll(elapsed)
+        if self._game:
+            base = self._named(base)
         live = self._live.live_game(base) if self._live else None
         self._track_final(base, live, elapsed)
         if bool(live) != self._in_live_rotation:
@@ -213,6 +216,15 @@ class Rotation:
             self._index = (self._index + 1) % count
             self._since = None
         return base.canvas()
+
+    def _named(self, ctx: Context) -> Context:
+        """`ctx`, with the watched game's teams named if its read lacks one.
+
+        Without the favorite's abbreviation the game would not be recognised.
+        """
+        games = ctx.nfl_scoreboard.get("games", [])
+        games = [fill_abbrs(game, self._game) for game in games]
+        return replace(ctx, nfl_scoreboard=ctx.nfl_scoreboard | {"games": games})
 
     def _celebrate(
         self, ctx: Context, live: dict | None, elapsed: float
