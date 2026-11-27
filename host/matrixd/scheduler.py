@@ -150,7 +150,9 @@ class Rotation:
             self._favorite_entry.live_rotation if self._favorite_entry else ()
         )
         self._live = self._live_entries[0].screen if self._live_entries else None
-        self._slate = next((entry for entry in entries if entry.name == "nfl_slate"), None)
+        self._slate = next(
+            (entry for entry in entries if entry.name == "nfl_slate"), None
+        )
         self._league_entries = tuple(
             entry for entry in entries if entry.name != "nfl_slate"
         )
@@ -339,7 +341,9 @@ class Rotation:
             frames += slate_turns * self._turn_frames(slate, ctx, failed, fps)
         return frames / fps
 
-    def _turn_frames(self, entry: Entry, ctx: Context, failed: set[str], fps: int) -> int:
+    def _turn_frames(
+        self, entry: Entry, ctx: Context, failed: set[str], fps: int
+    ) -> int:
         try:
             if self._shows(entry, ctx, failed):
                 # render()'s margin; every turn shows at least one frame.

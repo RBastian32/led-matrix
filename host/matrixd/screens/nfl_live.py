@@ -211,7 +211,9 @@ def live_games(ctx: Context) -> list[dict]:
     if ctx.nfl_scoreboard_stale:
         return []
     return [
-        game for game in ctx.nfl_scoreboard.get("games", []) if game.get("state") == "in"
+        game
+        for game in ctx.nfl_scoreboard.get("games", [])
+        if game.get("state") == "in"
     ]
 
 
