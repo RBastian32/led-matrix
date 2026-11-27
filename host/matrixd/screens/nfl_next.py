@@ -8,7 +8,7 @@ from itertools import accumulate
 from PIL import Image
 
 from matrixd.render.color import ensure_visible
-from matrixd.render.fonts import BIG, NORMAL, TINY
+from matrixd.render.fonts import BIG, NORMAL, TINY, Font
 from matrixd.render.text import text, text_width
 from matrixd.screens.base import DAYS, WHITE, Context, Screen
 
@@ -18,6 +18,7 @@ _SCROLL_STEP_SECONDS = 0.2  # per pixel, at 5 FPS or more
 _LINE_YS = (1, 10)
 _ROW_PITCH = _LINE_YS[1] - _LINE_YS[0]
 _MIN_GAP = 2  # pixels between a team and its record
+_HYPHEN = Font(1, TINY.height, {"-": ". . # . ."})  # 1 px wide for the records page
 _RESULT_COLORS = {"W": (0, 200, 40), "L": (255, 16, 16), "T": WHITE}
 _SHORT_CHANNELS = {"PRIME VIDEO": "PRIME", "NFL NETWORK": "NFL NET"}
 # ESPN's NFL team list supplies colors even on weeks when the scoreboard
@@ -146,17 +147,49 @@ def _centred(ctx: Context, lines, left: int = 0) -> list[tuple]:
     ]
 
 
-def _row(ctx: Context, y: int, abbr: str, value: str | None, color) -> list[tuple]:
+def _value_parts(value: str, narrow_hyphens: bool) -> list[tuple[str, Font]]:
+    if not narrow_hyphens or "-" not in value:
+        return [(value, TINY)]
+    return [
+        (part, _HYPHEN if part == "-" else TINY)
+        for part in re.split(r"(-)", value)
+        if part
+    ]
+
+
+def _parts_width(parts: list[tuple[str, Font]]) -> int:
+    return sum(text_width(part, font) for part, font in parts) + max(0, len(parts) - 1)
+
+
+def _row(
+    ctx: Context,
+    y: int,
+    abbr: str,
+    value: str | None,
+    color,
+    *,
+    narrow_hyphens: bool = False,
+) -> list[tuple]:
     """text() arguments for a team at the left and its record or score at the right."""
     row = []
     room = ctx.width
     if abbr and text_width(abbr, TINY) <= room:
         row.append((0, y, abbr, TINY, color, "left"))
         room -= text_width(abbr, TINY) + _MIN_GAP
-    if value and text_width(value, TINY) > room and value.count("-") == 2:
-        value = value.rsplit("-", 1)[0]  # omit the ties
-    if value and text_width(value, TINY) <= room:
-        row.append((ctx.width - 1, y, value, TINY, color, "right"))
+    if not value:
+        return row
+    parts = _value_parts(value, narrow_hyphens)
+    if _parts_width(parts) > room and value.count("-") == 2:
+        parts = _value_parts(value.rsplit("-", 1)[0], narrow_hyphens)  # omit the ties
+    width = _parts_width(parts)
+    if width <= room:
+        if len(parts) == 1:
+            row.append((ctx.width - 1, y, parts[0][0], parts[0][1], color, "right"))
+        else:
+            x = ctx.width - width
+            for part, font in parts:
+                row.append((x, y, part, font, color, "left"))
+                x += text_width(part, font) + 1
     return row
 
 
@@ -244,8 +277,14 @@ class NflNext(Screen):
         ours = _record(favorite.get("record")) or season
         theirs = _record(opponent.get("record")) or _record(records.get(abbr))
         top, bottom = _LINE_YS
-        rows = (_row(ctx, top, self.team, ours, secondary) if ours else []) + (
-            _row(ctx, bottom, abbr, theirs, secondary) if abbr and theirs else []
+        rows = (
+            _row(ctx, top, self.team, ours, secondary, narrow_hyphens=True)
+            if ours
+            else []
+        ) + (
+            _row(ctx, bottom, abbr, theirs, secondary, narrow_hyphens=True)
+            if abbr and theirs
+            else []
         )
         if rows:
             yield self.page_seconds, rows

@@ -1054,14 +1054,34 @@ def test_long_pages_fit(context, monkeypatch, golden):
             assert right == (31, y, record, TINY, "right")
             assert 32 - text_width(record, TINY) - text_width(abbr, TINY) >= 2
 
+    def check_compact_rows(elapsed, rows, ys=(1, 10)):
+        rendered.clear()
+        frame = screen.render(replace(context, elapsed=elapsed))
+        for (abbr, record), y in zip(rows, ys, strict=True):
+            items = [item for item in rendered if item[1] == y]
+            assert items[0] == (0, y, abbr, TINY, "left")
+            parts = items[1:]
+            assert "".join(label for _, _, label, _, _ in parts) == record
+            assert parts[0][0] - text_width(abbr, TINY) >= 2
+            x = parts[0][0]
+            for px, _, label, font, align in parts:
+                assert align == "left"
+                assert px == x
+                assert font.width == (1 if label == "-" else TINY.width)
+                x += text_width(label, font) + 1
+            assert x - 1 == 32
+        return frame
+
     check_frame(0, ["VS LONG", "12D23H"], kickoff - timedelta(days=12, hours=23))
     check_frame(0, ["VS LONG", "23H59M"], kickoff - timedelta(hours=23, minutes=59))
     golden(check_frame(4, ["THU", "10:15"]), "nfl_long_kickoff")
     check_frame(8, ["12/31", "NFL NET"])
     game["channel"] = "ESPN/ABC"
     check_frame(8, ["12/31", "ESPN/ABC"])
-    check_rows(12, [("PHI", "11-5"), ("LONG", "10-6")])
-    golden(screen.render(replace(context, elapsed=12)), "nfl_long_records")
+    golden(
+        check_compact_rows(12, [("PHI", "11-5-1"), ("LONG", "10-6")]),
+        "nfl_long_records",
+    )
     check_frame(16, ["W", "WK 18", "12/31"])
     assert rendered[0] == (0, 1, "W", BIG, "left")
     assert all(
@@ -1084,6 +1104,36 @@ def test_long_pages_fit(context, monkeypatch, golden):
     # A tie record that fits with 2 px to spare keeps its ties.
     teams[0]["record"] = "9-6-1"
     check_rows(28, [(teams[0]["abbr"], "9-6-1"), rows[1]])
+
+
+def test_records_page_keeps_two_digit_ties_with_1px_hyphens(context):
+    game = context.nfl_schedule["next"]
+    game["away"].update(abbr="PHI", record="10-6-1")
+    game["home"].update(abbr="SF", record="10-6-1")
+    teams = context.nfl_standings["teams"]
+    teams[0]["record"] = "10-6-1"
+    teams[1]["record"] = "9-6-1"
+
+    screen = NflNext("PHI", color=GREEN)
+    frame = screen.render(replace(context, elapsed=12))
+    expected = context.canvas()
+    for y, abbr in ((1, "PHI"), (10, "SF")):
+        text(expected, 0, y, abbr, TINY, WHITE, "left")
+        text(expected, 13, y, "10", TINY, WHITE, "left")
+        expected.putpixel((21, y + 2), WHITE)
+        text(expected, 23, y, "6", TINY, WHITE, "left")
+        expected.putpixel((27, y + 2), WHITE)
+        text(expected, 29, y, "1", TINY, WHITE, "left")
+    assert frame.tobytes() == expected.tobytes()
+
+    # Standings rows stay unchanged: normal 3 px hyphens, dropping ties that don't fit.
+    standings_frame = screen.render(replace(context, elapsed=28))
+    expected_standings = context.canvas()
+    for y, team, shown in ((1, teams[0], "10-6"), (10, teams[1], "9-6-1")):
+        color = team_color(team, "PHI", GREEN)
+        text(expected_standings, 0, y, team["abbr"], TINY, color, "left")
+        text(expected_standings, 31, y, shown, TINY, color, "right")
+    assert standings_frame.tobytes() == expected_standings.tobytes()
 
 
 @pytest.mark.parametrize(
