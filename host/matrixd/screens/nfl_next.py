@@ -1,6 +1,7 @@
 """The favorite's next game, latest result and division standings."""
 
 import re
+from bisect import bisect_right
 from datetime import datetime
 from itertools import accumulate
 
@@ -351,10 +352,8 @@ class NflNext(Screen):
     def render(self, ctx: Context) -> Image.Image:
         canvas = ctx.canvas()
         pages = list(self._pages(ctx))
-        ends = accumulate(duration for duration, _ in pages)
-        index = next(
-            (i for i, end in enumerate(ends) if ctx.elapsed + 1e-6 < end), len(pages)
-        )
+        ends = list(accumulate(duration for duration, _ in pages))
+        index = bisect_right(ends, ctx.elapsed + 1e-6)  # len(pages) once over
         # A frame early or late must not skip a scroll step: while the frames
         # keep coming, go on by one page at most. The holds absorb the delay.
         if self._drawn:

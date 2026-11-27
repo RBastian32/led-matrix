@@ -260,12 +260,10 @@ class ScoreboardProvider(_EspnProvider):
 
     def fetch(self) -> dict:
         value = super().fetch()
+        # read() cached this reply's colours, even white, over the earlier ones.
         for game in value["games"]:
-            for side in (game["home"], game["away"]):
-                # A colour in this reply, even white, wins over an earlier one.
-                for key, colour in self._colors.get(side["abbr"], {}).items():
-                    if side[key] is None:
-                        side[key] = colour
+            self._paint(game["home"])
+            self._paint(game["away"])
         return value
 
 

@@ -37,6 +37,7 @@ from matrixd.screens.clock import Clock
 from matrixd.screens.nfl_live import NflLive
 from matrixd.screens.nfl_next import NflNext, game_day_color, team_color
 from matrixd.sim import show_window
+from matrixd.transport import Transport
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 NAMES = ("nfl_scoreboard", "nfl_schedule", "nfl_standings")
@@ -1271,34 +1272,29 @@ def test_the_sim_window_scrolls_the_standings_1_px_at_a_time(context, fake_tk, c
     assert_scrolls_1_px_at_a_time(shown_offsets(ctx, frames))
 
 
-def test_a_late_stream_frame_does_not_skip_a_scroll_pixel(context, clock):
+def test_a_late_stream_frame_does_not_skip_a_scroll_pixel(context, board, clock):
     screen = NflNext("PHI", fps=2)
     ctx = replace(context, nfl_schedule_stale=True)
     # Render times that put the frames at 2.49 s and 3.01 s, not 2 s and 2.5 s.
     delays = {1.5: 0.99, 2.49: 0.52}
     frames = []
 
-    class Link:
-        naks = reconnects = 0
-
-        def poll(self, end):
-            pass
-
-        def send_frame(self, payload, period):
-            return True
-
-        def read(self):
-            pass
-
-        def close(self):
-            pass
-
     def render(frame, elapsed):
         frames.append(screen.render(replace(ctx, elapsed=elapsed)).tobytes())
         clock.sleep(delays.get(round(elapsed, 2), 0))
         return [(0, 0, 0)] * 512
 
-    stream(render, Link(), 2, screen.seconds(ctx) - 0.1, clock, clock.sleep)
+    link = Transport(
+        32,
+        16,
+        "auto",
+        None,
+        clock=clock,
+        list_ports=board.list_ports,
+        open_port=board.open_port,
+        log=print,
+    )
+    stream(render, link, 2, screen.seconds(ctx) - 0.1, clock, clock.sleep)
     assert_scrolls_1_px_at_a_time(shown_offsets(ctx, frames))
 
 
