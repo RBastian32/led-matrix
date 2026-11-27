@@ -569,6 +569,8 @@ START = datetime(2026, 11, 27, 21, 5, tzinfo=EASTERN)
 @pytest.fixture
 def context(providers):
     values = {name: p.fetch() for name, p in providers.items()}
+    # The recorded standings are trimmed to two divisions, so add Arizona.
+    values["nfl_standings"]["records"]["ARI"] = "3-8"
     return Context(32, 16, START, **values)
 
 
@@ -584,7 +586,9 @@ def context(providers):
     ],
 )
 def test_pages(context, elapsed, name, golden):
-    golden(NflNext("PHI").render(replace(context, elapsed=elapsed)), f"nfl_{name}")
+    frame = NflNext("PHI").render(replace(context, elapsed=elapsed))
+    assert frame.getbbox() is not None
+    golden(frame, f"nfl_{name}")
 
 
 def test_bye_and_missing_data(context, golden):
@@ -597,6 +601,8 @@ def test_bye_and_missing_data(context, golden):
         replace(bye, nfl_schedule_stale=True, nfl_standings_stale=True)
     )
     assert screen.seconds(replace(context, nfl_schedule_stale=True)) == 6
+    assert screen.seconds(replace(context, nfl_standings_stale=True)) == 4
+    assert screen.seconds(context) == 12
 
 
 def test_game_day_is_local_and_continues_after_final(context, golden):
