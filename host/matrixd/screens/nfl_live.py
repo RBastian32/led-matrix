@@ -303,6 +303,7 @@ def live_games(ctx: Context) -> list[dict]:
 
 def closest_game(games: list[dict]) -> dict | None:
     """Pick by score margin, then latest period and least time remaining."""
+
     def rank(game):
         away, home = ((game.get(side) or {}).get("score") for side in SIDES)
         margin = abs(away - home) if away is not None and home is not None else math.inf

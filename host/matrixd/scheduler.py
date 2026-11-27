@@ -319,12 +319,20 @@ class Rotation:
             game = closest_game(league)
             if game is None:
                 return None
-            if known is not None and game != known and not matches_featured(known, game):
+            if (
+                known is not None
+                and game != known
+                and not matches_featured(known, game)
+            ):
                 self._clear_featured()
                 known = None
         elif known is not None:
             game = next(
-                (game for game in league if game == known or matches_featured(known, game)),
+                (
+                    game
+                    for game in league
+                    if game == known or matches_featured(known, game)
+                ),
                 None,
             )
         else:
@@ -350,7 +358,9 @@ class Rotation:
             and not ctx.nfl_scoreboard_stale
         ):
             for game in ctx.nfl_scoreboard.get("games", []):
-                if game.get("state") == "post" and matches_featured(self._featured, game):
+                if game.get("state") == "post" and matches_featured(
+                    self._featured, game
+                ):
                     self._finish_flash(elapsed)
                     game = fill_abbrs(game, self._featured)
                     return self._flash_frame(game, ctx.now, elapsed)
@@ -462,7 +472,9 @@ class Rotation:
         for entry in entries:
             turn_ctx = ctx
             if entries is self._featured_entries and entry is self._live_entries[0]:
-                turn_ctx = replace(ctx, nfl_featured=closest_game(league), nfl_final=None)
+                turn_ctx = replace(
+                    ctx, nfl_featured=closest_game(league), nfl_final=None
+                )
             turns.append(self._turn_frames(entry, turn_ctx, failed, fps))
         frames = sum(turns)
         if slate:

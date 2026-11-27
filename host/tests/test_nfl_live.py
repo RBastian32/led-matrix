@@ -834,7 +834,10 @@ def test_favorite_takeover_can_start_and_end_while_the_league_is_live():
     after = 2 + celebration.seconds
     assert rotation.render(after).tobytes() == live.render_game(ctx, final).tobytes()
     assert rotation.render(after + 10).tobytes() == slate
-    assert rotation.render(after + 15).tobytes() == live.render_game(ctx, OTHER_GAME).tobytes()
+    assert (
+        rotation.render(after + 15).tobytes()
+        == live.render_game(ctx, OTHER_GAME).tobytes()
+    )
 
 
 def _league_rotation(*games, team="PHI", quiet_hours=None):
@@ -858,10 +861,14 @@ def _league_rotation(*games, team="PHI", quiet_hours=None):
 
 
 def _league_game(away, home, **changes):
-    return OTHER_GAME | {
-        "away": OTHER_GAME["away"] | {"score": away},
-        "home": OTHER_GAME["home"] | {"score": home},
-    } | changes
+    return (
+        OTHER_GAME
+        | {
+            "away": OTHER_GAME["away"] | {"score": away},
+            "home": OTHER_GAME["home"] | {"score": home},
+        }
+        | changes
+    )
 
 
 @pytest.mark.parametrize(
@@ -879,9 +886,7 @@ def test_league_takeover_chooses_closest_then_latest(
     rival_score, rival_period, rival_clock, featured_wins
 ):
     featured = _league_game(0, 0, clock="10:00")
-    rival = _scored(
-        0, rival_score, period=rival_period, clock=rival_clock
-    )
+    rival = _scored(0, rival_score, period=rival_period, clock=rival_clock)
     rotation, _, _ = _league_rotation(rival, featured, team="SEA")
     expected = featured if featured_wins else rival
     ctx = Context(32, 16, NOW)
@@ -927,7 +932,9 @@ def test_league_takeover_flashes_in_the_scoring_teams_colour(points, label, side
     expected = Context(32, 16, NOW).canvas()
     font = NORMAL if text_width(label, NORMAL) <= 30 else SMALL
     text(expected, 16, (16 - font.height) // 2, label, font, SILVER, "center")
-    assert frame.crop((1, 1, 31, 15)).tobytes() == expected.crop((1, 1, 31, 15)).tobytes()
+    assert (
+        frame.crop((1, 1, 31, 15)).tobytes() == expected.crop((1, 1, 31, 15)).tobytes()
+    )
     rotation.render(2.5)
     assert not rotation.celebrating
 
@@ -937,14 +944,18 @@ def test_league_takeover_leaves_no_live_screen_and_restarts_without_a_flash(stal
     rotation, provider, clock = _league_rotation(_league_game(0, 0))
     rotation.render(0)
     provider.stale = stale
-    provider.games = [_league_game(3 if stale else 0, 0, state="in" if stale else "post")]
+    provider.games = [
+        _league_game(3 if stale else 0, 0, state="in" if stale else "post")
+    ]
     ctx = Context(32, 16, NOW)
     assert rotation.render(1).tobytes() == clock.render(ctx).tobytes()
     assert not rotation.celebrating
     provider.stale = False
     game = _league_game(6, 0)
     provider.games = [game]
-    assert rotation.render(2).tobytes() == NflLive("PHI").render_game(ctx, game).tobytes()
+    assert (
+        rotation.render(2).tobytes() == NflLive("PHI").render_game(ctx, game).tobytes()
+    )
     assert not rotation.celebrating
 
 
@@ -955,7 +966,9 @@ def test_league_takeover_flashes_a_walk_off_then_returns_to_the_rotation():
     provider.games = [_league_game(0, 3, state="post")]
     assert rotation.render(1).getpixel((0, 0)) == team_color(game["home"])
     assert rotation.celebrating
-    assert rotation.render(2.5).tobytes() == clock.render(Context(32, 16, NOW)).tobytes()
+    assert (
+        rotation.render(2.5).tobytes() == clock.render(Context(32, 16, NOW)).tobytes()
+    )
     assert not rotation.celebrating
 
 
@@ -966,7 +979,9 @@ def test_league_takeover_cancels_a_flash_when_the_scoreboard_goes_stale():
     rotation.render(1)
     assert rotation.celebrating
     provider.stale = True
-    assert rotation.render(1.25).tobytes() == clock.render(Context(32, 16, NOW)).tobytes()
+    assert (
+        rotation.render(1.25).tobytes() == clock.render(Context(32, 16, NOW)).tobytes()
+    )
     assert not rotation.celebrating
 
 
