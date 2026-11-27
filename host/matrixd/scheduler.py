@@ -406,6 +406,20 @@ class Rotation:
             for game in ctx.nfl_scoreboard.get("games", [])
         )
 
+    def _unconfirmed(self, game: dict) -> bool:
+        """Whether `game` could be the watched matchup, but too little says it is.
+
+        It must not change what is tracked. A read that lacks nothing tracked is
+        trusted, so a feed that never names a field still counts.
+        """
+        known = self._game
+        return (
+            known is not None
+            and same_game(known, game)
+            and not matches_featured(known, game)
+            and identity(game, known) != identity(game)
+        )
+
     def _celebrate(
         self, ctx: Context, game: dict | None, elapsed: float
     ) -> Image.Image | None:
@@ -413,7 +427,9 @@ class Rotation:
         if self._scores:
             if ctx.nfl_scoreboard_stale:
                 self._scores.update(None)
-            elif game is not None or not self._has_compatible_game(ctx):
+            elif not (
+                self._unconfirmed(game) if game else self._has_compatible_game(ctx)
+            ):
                 kinds = self._scores.update(game)
                 self._waiting += [(kind, self._scores.opponent) for kind in kinds]
             if game:
@@ -458,7 +474,8 @@ class Rotation:
         if self._final and elapsed >= self._final[1]:
             self._final = self._game = None
         if live:
-            self._game = identity(live, self._game)
+            if not self._unconfirmed(live):
+                self._game = identity(live, self._game)
             self._final = None
         elif self._game is not None and not ctx.nfl_scoreboard_stale:
             # Every fresh read: the final score can still change.
@@ -467,7 +484,9 @@ class Rotation:
                 (
                     game
                     for game in self._live.favorite_games(ctx)
-                    if game.get("state") == "post" and same_game(self._game, game)
+                    if game.get("state") == "post"
+                    and same_game(self._game, game)
+                    and not self._unconfirmed(game)
                 ),
                 key=lambda g: not (g.get("id") and g["id"] == self._game["id"]),
                 default=None,

@@ -801,6 +801,52 @@ def test_an_unconfirmed_compatible_poll_preserves_the_score_baseline(
     assert frame.tobytes() == Celebration("fg", 32, 16, OURS).draw(0).tobytes()
 
 
+# Only the favorite is named: nothing else says which matchup it is.
+_ONLY_PHI = {"abbrs": ("PHI", None), "id": None, "kickoff": None}
+
+
+@pytest.mark.parametrize("mid_state", ["in", "post"])
+@pytest.mark.parametrize("final_state", ["in", "post"])
+def test_an_unconfirmed_favorite_read_does_not_change_the_tracked_identity(
+    mid_state, final_state
+):
+    rotation, provider = _scoring_rotation()
+    provider.game = _identified(0, 0, ids=("21", None))
+    rotation.render(0)
+    # NYG's competitor id, on a read that may not be of this game.
+    provider.game = _identified(0, 0, ids=("21", "19"), state=mid_state, **_ONLY_PHI)
+    rotation.render(1)
+    provider.game = _identified(3, 0, state=final_state)
+    frame = rotation.render(2)
+    assert rotation.celebrating
+    assert frame.tobytes() == Celebration("fg", 32, 16, OURS).draw(0).tobytes()
+
+
+@pytest.mark.parametrize("state", ["in", "post"])
+def test_an_unconfirmed_favorite_read_celebrates_nothing(state):
+    rotation, provider = _scoring_rotation()
+    provider.game = _identified(0, 0)
+    rotation.render(0)
+    provider.game = _identified(0, 0, ids=(None, "6"), **_ONLY_IDS, kickoff=None)
+    rotation.render(1)
+    provider.game = _identified(3, 0, ids=(None, None), state=state, **_ONLY_PHI)
+    rotation.render(2)
+    assert not rotation.celebrating
+    provider.game = _identified(0, 0)
+    rotation.render(3)
+    assert not rotation.celebrating
+
+
+@pytest.mark.parametrize("final_state", ["in", "post"])
+def test_a_feed_that_only_ever_names_the_favorite_still_celebrates(final_state):
+    rotation, provider = _scoring_rotation()
+    provider.game = _identified(0, 0, ids=(None, None), **_ONLY_PHI)
+    rotation.render(0)
+    provider.game = _identified(3, 0, ids=(None, None), state=final_state, **_ONLY_PHI)
+    rotation.render(1)
+    assert rotation.celebrating
+
+
 @pytest.mark.parametrize(
     ("stale", "mid_game"),
     [
