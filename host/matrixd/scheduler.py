@@ -12,11 +12,11 @@ from PIL import Image
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
 from matrixd.screens.local_ai import LocalAi
-from matrixd.screens.vitals import Vitals
+from matrixd.screens.vitals import PAGE_SECONDS, Vitals
 
 DEFAULT_SCREENS = ("clock", "vitals", "local_ai")
 # Seconds; config.example.toml [rotation.durations] overrides them.
-DEFAULT_DURATIONS = {"clock": 10, "vitals_page": 5, "local_ai": 8}
+DEFAULT_DURATIONS = {"clock": 10, "vitals_page": PAGE_SECONDS, "local_ai": 8}
 
 
 @dataclass
@@ -74,7 +74,9 @@ class Rotation:
         log: Callable[[str], None],
     ):
         self.entries = entries
-        self.providers = providers
+        # Only the providers that a screen reads are polled.
+        needed = {name for entry in entries for name in entry.needs}
+        self.providers = {n: p for n, p in providers.items() if n in needed}
         self.size = (width, height)
         self._now = now
         self._log = log
@@ -83,7 +85,7 @@ class Rotation:
         self._problems: dict[str, str] = {}  # source -> its last error logged
 
     def render(self, elapsed: float) -> Image.Image:
-        base, failed = self._poll(elapsed)
+        base, failed = self.poll(elapsed)
         count = len(self.entries)
         # Every entry once, and the current one again from the start of a turn.
         for _ in range(count + 1):
@@ -94,8 +96,7 @@ class Rotation:
             ctx = replace(base, elapsed=elapsed - since)
             try:
                 if (
-                    not failed.intersection(entry.needs)
-                    and entry.screen.is_relevant(ctx)
+                    self._shows(entry, ctx, failed)
                     # The margin absorbs float error in summed frame periods.
                     and (self._since is None or ctx.elapsed + 1e-6 < entry.seconds(ctx))
                 ):
@@ -111,20 +112,21 @@ class Rotation:
 
     def cycle_seconds(self, elapsed: float = 0.0) -> float:
         """How long one turn of every screen takes, with the data as it is."""
-        ctx, failed = self._poll(elapsed)
+        ctx, failed = self.poll(elapsed)
         total = 0.0
         for entry in self.entries:
             try:
-                if not failed.intersection(entry.needs) and entry.screen.is_relevant(
-                    ctx
-                ):
+                if self._shows(entry, ctx, failed):
                     total += entry.seconds(ctx)
             except Exception as error:  # noqa: BLE001 - as in render()
                 self._report(entry.name, error)
         return total
 
-    def _poll(self, elapsed: float) -> tuple[Context, set[str]]:
-        """This frame's data, and the providers that raised."""
+    def poll(self, elapsed: float) -> tuple[Context, set[str]]:
+        """This frame's data, and the providers that raised.
+
+        Starts the reads that are due.
+        """
         data, failed = {}, set()
         for name, provider in self.providers.items():
             try:
@@ -138,6 +140,10 @@ class Rotation:
                 self._problems.pop(name, None)
         ctx = Context(*self.size, self._now(elapsed), **data)
         return ctx, failed
+
+    @staticmethod
+    def _shows(entry: Entry, ctx: Context, failed: set[str]) -> bool:
+        return not failed.intersection(entry.needs) and entry.screen.is_relevant(ctx)
 
     def _report(self, source: str, error: Exception) -> None:
         problem = repr(error)

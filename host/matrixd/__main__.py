@@ -271,33 +271,20 @@ def stream(render, link: Transport, fps: int, seconds: float, clock, sleep) -> i
     return 0
 
 
-def run_command(
-    settings: dict, link: Transport, rotation: Rotation, clock, sleep
-) -> int:
-    def render(frame, elapsed):
-        return pixels(rotation.render(elapsed))
-
-    return stream(render, link, settings["fps"], math.inf, clock, sleep)
-
-
 def sim_command(
     args: argparse.Namespace,
     width: int,
     height: int,
+    settings: dict | None,  # None for --showcase
     clock,
     sleep,
     providers: dict | None,
     now,
 ) -> int:
-    if args.showcase:
+    if settings is None:
         showcase = Showcase(width, height)
         render, cycle_seconds = showcase.draw, lambda: showcase.cycle_seconds
     else:
-        try:
-            settings = load_settings(args.config)
-        except ValueError as error:
-            _log(f"matrixd: {error}")
-            return 2
         start = None  # the local time of the first frame
         rotation = build_rotation(
             settings,
@@ -311,9 +298,10 @@ def sim_command(
         )
         render, cycle_seconds = rotation.render, rotation.cycle_seconds
         if args.out is not None:
-            for wait in PRIME_SECONDS:
-                rotation.cycle_seconds()  # starts the reads that are due
-                sleep(wait)
+            if rotation.providers:
+                for wait in PRIME_SECONDS:
+                    rotation.poll(0.0)
+                    sleep(wait)
             start = now()
     if args.out is None:
         return show_window(render, args.scale, args.fps, args.seconds, clock)
@@ -337,6 +325,9 @@ def main(
         parser.error("send-test text needs a message")
     try:
         serial_port, width, height = load_config(args.config)
+        settings = None
+        if args.command == "run" or (args.command == "sim" and not args.showcase):
+            settings = load_settings(args.config)
     except ValueError as error:
         print(f"matrixd: {error}", file=sys.stderr)
         return 2
@@ -349,7 +340,7 @@ def main(
                 f"--scale {args.scale} makes too large an image; "
                 f"the largest scale for this panel is {largest}"
             )
-        return sim_command(args, width, height, clock, sleep, providers, now)
+        return sim_command(args, width, height, settings, clock, sleep, providers, now)
 
     def connect(brightness: int | None) -> Transport:
         return Transport(
@@ -364,16 +355,17 @@ def main(
         )
 
     if args.command == "run":
-        try:
-            settings = load_settings(args.config)
-        except ValueError as error:
-            _log(f"matrixd: {error}")
-            return 2
         rotation = build_rotation(
             settings, width, height, providers, lambda elapsed: now()
         )
-        link = connect(settings["brightness"])
-        return run_command(settings, link, rotation, clock, sleep)
+        return stream(
+            lambda frame, elapsed: pixels(rotation.render(elapsed)),
+            connect(settings["brightness"]),
+            settings["fps"],
+            math.inf,  # until Ctrl+C
+            clock,
+            sleep,
+        )
     if args.seconds is None:
         if args.pattern == "demo":
             args.seconds = Demo.CYCLE_SECONDS
