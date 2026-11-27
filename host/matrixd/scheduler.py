@@ -58,23 +58,6 @@ def build_entries(
     return [built[name] for name in names if name in built]
 
 
-class _Frozen:
-    """A provider that repeats what `provider` gives now, or raises."""
-
-    def __init__(self, provider):
-        self._value, self._error, self.stale = None, None, True
-        try:
-            self._value = provider.fetch()
-            self.stale = getattr(provider, "stale", False)  # Ollama's is unread
-        except Exception as error:  # noqa: BLE001 - poll() reports it
-            self._error = error
-
-    def fetch(self):
-        if self._error is not None:
-            raise self._error
-        return self._value
-
-
 class Rotation:
     """render(elapsed) -> the frame, for times that only move forward.
 
@@ -100,6 +83,7 @@ class Rotation:
         self._log = log
         self._index = 0
         self._since: float | None = None  # when the current turn began
+        self._frozen: tuple[Context, set[str]] | None = None  # see freeze()
         self._problems: dict[str, str] = {}  # source -> its last error logged
 
     def render(self, elapsed: float) -> Image.Image:
@@ -130,7 +114,7 @@ class Rotation:
 
     def freeze(self) -> None:
         """Reads every provider once more, and keeps those readings from now on."""
-        self.providers = {n: _Frozen(p) for n, p in self.providers.items()}
+        self._frozen = self.poll(0.0)
 
     def cycle_seconds(self, fps: int) -> float:
         """How long one turn of every screen takes at `fps`, with the data as it is.
@@ -151,8 +135,11 @@ class Rotation:
     def poll(self, elapsed: float) -> tuple[Context, set[str]]:
         """This frame's data, and the providers that raised.
 
-        Starts the reads that are due.
+        Starts the reads that are due. After freeze(), only the time changes.
         """
+        if self._frozen is not None:
+            ctx, failed = self._frozen
+            return replace(ctx, now=self._now(elapsed)), failed
         data, failed = {}, set()
         for name, provider in self.providers.items():
             try:
