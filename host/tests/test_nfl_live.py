@@ -703,6 +703,68 @@ def test_the_live_screen_stays_through_a_read_without_the_abbreviation():
     assert rotation.render(1).tobytes() == full
 
 
+def _identified(away, home, abbrs=("PHI", "DAL"), ids=("21", "6"), **changes):
+    """A read whose sides have competitor ids; None leaves a field out."""
+    sides = {
+        side: {"id": competitor, "abbr": abbr, "score": score}
+        for side, competitor, abbr, score in zip(
+            ("away", "home"), ids, abbrs, (away, home), strict=True
+        )
+    }
+    return GAME | sides | changes
+
+
+# No event id and no abbreviations: the competitor ids are what is left.
+_ONLY_IDS = {"abbrs": (None, None), "id": None}
+
+
+@pytest.mark.parametrize("kickoff", [NOW, None])
+@pytest.mark.parametrize("scores_on", ["the partial read", "the next read"])
+def test_competitor_ids_keep_the_game_without_event_id_or_abbrs(kickoff, scores_on):
+    rotation, provider = _scoring_rotation()
+    provider.game = _identified(0, 0)
+    rotation.render(0)
+    first = 7 if scores_on == "the partial read" else 0
+    provider.game = _identified(0, first, **_ONLY_IDS, kickoff=kickoff)
+    rotation.render(1)
+    assert rotation.celebrating == bool(first)
+    provider.game = _identified(0, 7)
+    frame = rotation.render(1.5)
+    assert rotation.celebrating
+    expected = Celebration("opponent", 32, 16, OURS, opponent=("DAL", 7))
+    assert frame.tobytes() == expected.draw(0.5 if first else 0).tobytes()
+    rotation.render(10)
+    rotation.render(20)
+    assert not rotation.celebrating
+
+
+def test_another_game_against_the_same_opponent_borrows_no_abbreviation():
+    rotation, provider = _scoring_rotation()
+    provider.game = _identified(0, 0)
+    rotation.render(0)
+    # NYG at DAL, without an event id, kickoff or the NYG abbreviation.
+    provider.game = _identified(
+        3, 0, abbrs=(None, "DAL"), ids=("19", "6"), id=None, kickoff=None
+    )
+    rotation.render(1)
+    assert not rotation.celebrating
+
+
+def test_other_competitor_ids_are_a_first_sight():
+    watch = ScoreWatch("PHI")
+    watch.update(_identified(0, 0))
+    other = _identified(3, 0, ids=("19", "28"), **_ONLY_IDS, kickoff=None)
+    assert watch.update(other) == []
+
+
+def test_competitor_ids_are_remembered_through_a_read_without_them():
+    watch = ScoreWatch("PHI")
+    watch.update(_identified(0, 0))
+    watch.update(_identified(0, 0, ids=(None, None)))
+    other = _identified(3, 0, ids=("19", "28"), **_ONLY_IDS, kickoff=None)
+    assert watch.update(other) == []
+
+
 def test_a_waiting_celebration_keeps_the_score_it_was_called_for():
     rotation, provider = _scoring_rotation()
     provider.game = _scored(0, 0)
@@ -970,6 +1032,24 @@ def test_league_takeover_flashes_a_walk_off_then_returns_to_the_rotation():
         rotation.render(2.5).tobytes() == clock.render(Context(32, 16, NOW)).tobytes()
     )
     assert not rotation.celebrating
+
+
+def test_league_takeover_follows_a_game_by_its_competitor_ids():
+    game = _league_game(0, 0)
+    game |= {
+        side: game[side] | {"id": number}
+        for side, number in (("away", "23"), ("home", "33"))
+    }
+    rotation, provider, _ = _league_rotation(game)
+    rotation.render(0)
+    nameless = {
+        side: {"id": game[side]["id"], "score": score}
+        for side, score in (("away", 3), ("home", 0))
+    }
+    provider.games = [game | nameless | {"id": None, "kickoff": None}]
+    frame = rotation.render(1)
+    assert rotation.celebrating
+    assert frame.getpixel((0, 0)) == team_color(game["away"])
 
 
 def test_league_takeover_cancels_a_flash_when_the_scoreboard_goes_stale():

@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw
 
 from matrixd.render.canvas import new_canvas
 from matrixd.render.color import ensure_visible
-from matrixd.render.fonts import NORMAL, SMALL
+from matrixd.render.fonts import NORMAL, SMALL, TINY
 from matrixd.render.text import text, text_width
 from matrixd.screens.base import WHITE
 from matrixd.screens.nfl_live import SIDES, identity, same_game
@@ -94,7 +94,10 @@ def _sprite(draw, left, top, art, colors):
 
 
 def _fit(canvas, label):
-    return NORMAL if text_width(label, NORMAL) <= canvas.width - 2 else SMALL
+    """The largest font for `label`; TINY if even SMALL is too wide."""
+    if text_width(label, NORMAL) <= canvas.width - 2:
+        return NORMAL
+    return SMALL if text_width(label, SMALL) <= canvas.width else TINY
 
 
 def _legible(color):
@@ -231,16 +234,14 @@ class Celebration:
             if in_scene:
                 self._kick(canvas, elapsed / _SCENE_SECONDS)
             else:
-                top = (canvas.height - NORMAL.height) // 2
                 font = _fit(canvas, "GOOD!")
+                top = (canvas.height - font.height) // 2
                 _centred(canvas, top, "GOOD!", font, _legible(self.color))
         elif self.kind == "safety":
             if in_scene:
                 self._tackle(canvas, elapsed)
             else:
-                font = _fit(canvas, "SAFETY")
-                _centred(canvas, 1, "SAFETY", font, _legible(self.color))
-                _centred(canvas, 9, "+2", SMALL, WHITE)
+                self._safety_result(canvas)
         elif self._mourns:
             if in_scene:
                 self._droop(canvas, elapsed / _SCENE_SECONDS)
@@ -256,6 +257,20 @@ class Celebration:
             self._flash(canvas, 0 if steady else elapsed)
         return canvas
 
+    def _safety_result(self, canvas: Image.Image) -> None:
+        """SAFETY above +2; the word is left out if too wide for the canvas."""
+        word, points = _fit(canvas, "SAFETY"), SMALL
+        if word.height + points.height >= canvas.height:  # no room for a gap
+            word = points = TINY
+        rows = [("SAFETY", word, _legible(self.color)), ("+2", points, WHITE)]
+        rows = [row for row in rows if text_width(row[0], row[1]) <= canvas.width]
+        spare = canvas.height - sum(font.height for _, font, _ in rows)
+        gap = min(2, spare) if len(rows) > 1 else 0
+        top = (spare - gap) // 2
+        for label, font, color in rows:
+            _centred(canvas, top, label, font, color)
+            top += font.height + gap
+
     def _opponent_score(self, canvas: Image.Image) -> None:
         """The abbreviation above the score.
 
@@ -263,42 +278,54 @@ class Celebration:
         """
         rows = [str(value) for value in self.opponent if value is not None]
         rows = [r for r in rows if text_width(r, SMALL) <= canvas.width - 2]
+        fonts = [_fit(canvas, label) for label in rows]
         pitch = NORMAL.height + 1
+        if len(rows) * pitch - 1 > canvas.height:
+            fonts, pitch = [TINY] * len(rows), TINY.height + 1
         top = (canvas.height - (len(rows) * pitch - 1)) // 2
-        for row, label in enumerate(rows):
-            _centred(canvas, top + row * pitch, label, _fit(canvas, label), WHITE)
+        for row, (label, font) in enumerate(zip(rows, fonts, strict=True)):
+            _centred(canvas, top + row * pitch, label, font, WHITE)
 
     def _kick(self, canvas: Image.Image, progress: float) -> None:
         """The ball arcs from the kicker over the crossbar."""
         draw = ImageDraw.Draw(canvas)
-        draw.line((0, 15, canvas.width - 1, 15), _FIELD)
+        ground = canvas.height - 1
+        scale = ground / 15  # the heights below are for a 16-row canvas
+        crossbar = round(9 * scale)
+        draw.line((0, ground, canvas.width - 1, ground), _FIELD)
         right = canvas.width - 2  # the goalposts stand at the right edge
         left, middle = right - 6, right - 3
         for post in (left, right):
-            draw.line((post, 0, post, 9), _POSTS)
-        draw.line((left, 9, right, 9), _POSTS)
-        draw.line((middle, 10, middle, 14), _POSTS)
-        _sprite(draw, 0, 7, _PLAYER, {"#": self.color})
+            draw.line((post, 0, post, crossbar), _POSTS)
+        draw.line((left, crossbar, right, crossbar), _POSTS)
+        draw.line((middle, crossbar + 1, middle, ground - 1), _POSTS)
+        kicker = {"#": _legible(self.color)}
+        _sprite(draw, 0, ground - len(_PLAYER), _PLAYER, kicker)
         x = round(5 + (middle - 5) * progress)
-        y = round(13 - 9 * progress - 24 * progress * (1 - progress))
+        y = round(
+            ground - 2 - scale * 9 * progress - scale * 24 * progress * (1 - progress)
+        )
         draw.rectangle((x - 1, y, x + 1, y + 1), fill=_BALL)
 
     def _tackle(self, canvas: Image.Image, elapsed: float) -> None:
         """The favorite's tackler downs the ball carrier in the end zone."""
         draw = ImageDraw.Draw(canvas)
-        draw.rectangle((0, 15, 10, 15), fill=_dim(self.color))  # the end zone
-        draw.line((11, 15, canvas.width - 1, 15), _FIELD)
-        draw.line((11, 5, 11, 15), WHITE)  # the goal line
-        carrier, tackler = {"#": SILVER}, {"#": self.color}
+        ground = canvas.height - 1
+        drop = ground - 15  # the rows below are for a 16-row canvas
+        draw.rectangle((0, ground, 10, ground), fill=_dim(self.color))  # end zone
+        draw.line((11, ground, canvas.width - 1, ground), _FIELD)
+        draw.line((11, 5 + drop, 11, ground), WHITE)  # the goal line
+        carrier, tackler = {"#": SILVER}, {"#": _legible(self.color)}
         if elapsed < _TACKLE_SECONDS:
-            _sprite(draw, 3, 7, _PLAYER, carrier)
-            draw.rectangle((6, 10, 7, 11), fill=_BALL)
-            left = round(26 - 19 * elapsed / _TACKLE_SECONDS)
-            _sprite(draw, left, 7, _PLAYER, tackler)
+            _sprite(draw, 3, 7 + drop, _PLAYER, carrier)
+            draw.rectangle((6, 10 + drop, 7, 11 + drop), fill=_BALL)
+            start = min(26, canvas.width - 6)  # on a narrow canvas too
+            left = round(start - (start - 7) * elapsed / _TACKLE_SECONDS)
+            _sprite(draw, left, 7 + drop, _PLAYER, tackler)
         else:
-            _sprite(draw, 0, 11, _PLAYER_DOWN, carrier)
-            _sprite(draw, 2, 8, _PLAYER_DOWN, tackler)
-            draw.rectangle((8, 13, 9, 14), fill=_BALL)
+            _sprite(draw, 0, 11 + drop, _PLAYER_DOWN, carrier)
+            _sprite(draw, 2, 8 + drop, _PLAYER_DOWN, tackler)
+            draw.rectangle((8, 13 + drop, 9, 14 + drop), fill=_BALL)
 
     def _droop(self, canvas: Image.Image, progress: float) -> None:
         """The eagle sinks, dim, and sheds a tear."""

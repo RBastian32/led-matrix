@@ -124,11 +124,20 @@ def _draw_field_page(canvas, draw, details):
 
 
 _IDENTITY = ("id", "kickoff")
+_TEAM_IDENTITY = ("abbr", "id")  # id: ESPN's competitor id
 SIDES = ("away", "home")
 
 
-def _abbr(game: dict, side: str) -> str | None:
-    return (game.get(side) or {}).get("abbr")
+def _team(game: dict, side: str, key: str) -> str | None:
+    return (game.get(side) or {}).get(key)
+
+
+def _shares_team(a: dict, b: dict, side: str) -> bool:
+    """Whether both reads have one abbreviation or competitor id on `side`."""
+    return any(
+        _team(a, side, key) and _team(a, side, key) == _team(b, side, key)
+        for key in _TEAM_IDENTITY
+    )
 
 
 def keep_scores(game: dict, last: dict) -> dict:
@@ -144,14 +153,15 @@ def keep_scores(game: dict, last: dict) -> dict:
 def same_game(a: dict, b: dict) -> bool:
     """Whether two reads are of one game.
 
-    Every field is optional (SPEC §5.4): different teams on a side rule it out,
-    then the ids decide, else the kickoffs, and reads that share neither are
-    taken to match.
+    Every field is optional (SPEC §5.4): a different abbreviation or competitor
+    id on a side rules it out, then the event ids decide, else the kickoffs, and
+    reads that share neither are taken to match.
     """
     for side in SIDES:
-        teams = _abbr(a, side), _abbr(b, side)
-        if all(teams) and teams[0] != teams[1]:
-            return False
+        for key in _TEAM_IDENTITY:
+            teams = _team(a, side, key), _team(b, side, key)
+            if all(teams) and teams[0] != teams[1]:
+                return False
     for key in _IDENTITY:
         if a.get(key) and b.get(key):
             return a[key] == b[key]
@@ -163,17 +173,21 @@ def identity(game: dict, known: dict | None = None) -> dict:
     if known is None or not same_game(known, game):
         known = {}
     return {key: game.get(key) or known.get(key) for key in _IDENTITY} | {
-        side: {"abbr": _abbr(game, side) or _abbr(known, side)} for side in SIDES
+        side: {
+            key: _team(game, side, key) or _team(known, side, key)
+            for key in _TEAM_IDENTITY
+        }
+        for side in SIDES
     }
 
 
 def fill_abbrs(game: dict, known: dict) -> dict:
-    """`game`, with the abbreviations it lacks if it is the `known` game.
+    """`game`, with the team names and ids it lacks if it is the `known` game.
 
     It is that game if nothing rules it out, and the id or a team says so.
     """
     shared = (game.get("id") and game.get("id") == known.get("id")) or any(
-        _abbr(game, side) and _abbr(game, side) == _abbr(known, side) for side in SIDES
+        _shares_team(game, known, side) for side in SIDES
     )
     if not (shared and same_game(known, game)):
         return game
@@ -187,10 +201,7 @@ def matches_featured(known: dict, game: dict) -> bool:
         return False
     if game.get("id") and game["id"] == known.get("id"):
         return True
-    shared_teams = sum(
-        bool(_abbr(game, side) and _abbr(game, side) == _abbr(known, side))
-        for side in SIDES
-    )
+    shared_teams = sum(_shares_team(game, known, side) for side in SIDES)
     return shared_teams == 2 or bool(
         shared_teams and game.get("kickoff") and game["kickoff"] == known.get("kickoff")
     )

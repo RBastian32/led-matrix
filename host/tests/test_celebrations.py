@@ -5,9 +5,10 @@ from matrixd import protocol
 from matrixd.celebrations import PREVIEW_OPPONENT, Celebration
 from matrixd.render.canvas import new_canvas, pixels
 from matrixd.render.color import ensure_visible
-from matrixd.render.fonts import NORMAL, SMALL
+from matrixd.render.fonts import NORMAL, SMALL, TINY
 from matrixd.render.text import text, text_width
 from matrixd.screens.base import WHITE
+from matrixd.screens.nfl_next import SILVER
 
 GREEN = (0, 200, 40)
 BLUE = (10, 90, 200)
@@ -111,6 +112,93 @@ def test_the_tackler_reaches_the_carrier_in_the_end_zone():
     assert min(x for x, _ in start) > 20
     assert max(x for x, _ in down) < 11  # left of the goal line (column 11)
     assert min(y for _, y in down) > min(y for _, y in start)  # on the ground
+
+
+BALL = (200, 100, 30)
+FIELD = (0, 60, 0)
+SMALL_CANVASES = [(24, 16), (24, 12), (21, 16), (32, 12)]
+
+
+@pytest.mark.parametrize("color", [(0, 0, 0), (0, 0, 60)])
+@pytest.mark.parametrize(("kind", "at"), [("fg", 0), ("safety", 0), ("safety", 1.4)])
+def test_the_kicker_and_tackler_stay_visible_in_a_dark_colour(kind, at, color):
+    visible = ensure_visible(bytes(color).hex())
+    assert where(frame(kind, at, color), visible) == where(frame(kind, at), GREEN)
+
+
+@pytest.mark.parametrize(("width", "height"), SMALL_CANVASES)
+@pytest.mark.parametrize(("kind", "at"), [("fg", 0), ("safety", 0), ("safety", 1.4)])
+def test_the_opening_figures_and_ball_fit_a_small_canvas(kind, at, width, height):
+    small = Celebration(kind, width, height, GREEN).draw(at)
+    full = frame(kind, at)
+    # Nothing of the players or the ball is off the canvas.
+    for color in (GREEN, SILVER, BALL):
+        assert len(where(small, color)) == len(where(full, color))
+    # The ground is the bottom row, and the figures stand above it.
+    assert small.getpixel((width - 1, height - 1)) == FIELD
+    assert all(y < height - 1 for _, y in where(small, GREEN) + where(small, BALL))
+
+
+@pytest.mark.parametrize(("width", "height"), SMALL_CANVASES)
+def test_the_whole_kick_fits_a_small_canvas(width, height):
+    scene = Celebration("fg", width, height, GREEN)
+    spots = [where(scene.draw(n / 30), BALL) for n in range(45)]
+    assert all(len(spot) == 6 for spot in spots)
+    posts = where(scene.draw(0), (255, 200, 0))
+    left, right = min(x for x, _ in posts), max(x for x, _ in posts)
+    crossbar = max(y for x, y in posts if x == left)
+    assert all(left < x < right and y < crossbar for x, y in spots[-1])
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "y", "font"),
+    [
+        (24, 16, 5, SMALL),
+        (24, 12, 3, SMALL),
+        (21, 16, 5, TINY),
+        (32, 12, 2, NORMAL),
+    ],
+)
+def test_good_fits_a_small_canvas(width, height, y, font):
+    expected = new_canvas(width, height)
+    text(expected, width // 2, y, "GOOD!", font, GREEN, "center")
+    assert text_width("GOOD!", font) <= width
+    drawn = Celebration("fg", width, height, GREEN).draw(2)
+    assert drawn.tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "rows"),
+    [
+        (24, 16, [(1, "SAFETY", TINY, GREEN), (8, "+2", SMALL, WHITE)]),
+        (24, 12, [(0, "SAFETY", TINY, GREEN), (6, "+2", SMALL, WHITE)]),
+        # Too narrow for the word in any font.
+        (21, 16, [(5, "+2", SMALL, WHITE)]),
+        # Too short for two rows of SMALL with a gap.
+        (32, 12, [(0, "SAFETY", TINY, GREEN), (7, "+2", TINY, WHITE)]),
+    ],
+)
+def test_safety_and_2_points_fit_a_small_canvas(width, height, rows):
+    expected = new_canvas(width, height)
+    for y, label, font, color in rows:
+        assert text_width(label, font) <= width
+        assert y + font.height <= height
+        text(expected, width // 2, y, label, font, color, "center")
+    drawn = Celebration("safety", width, height, GREEN).draw(2)
+    assert drawn.tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("eagle", [False, True])
+@pytest.mark.parametrize("width", [24, 32])
+def test_the_opponent_and_score_fit_a_short_canvas(width, eagle):
+    celebration = Celebration("opponent", width, 12, eagle=eagle, opponent=("DAL", 21))
+    expected = new_canvas(width, 12)
+    if not eagle:
+        expected.paste((128, 0, 0), (0, 0, width, 12))
+    for y, label in ((0, "DAL"), (6, "21")):
+        text(expected, width // 2, y, label, TINY, WHITE, "center")
+    drawn = celebration.draw(2 if eagle else 0)
+    assert drawn.tobytes() == expected.tobytes()
 
 
 @pytest.mark.parametrize(
