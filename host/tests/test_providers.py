@@ -1,0 +1,491 @@
+"""The provider base and the system, gpu and ollama providers (SPEC §5.4).
+
+Every source is a fake built from a recorded fixture: no network, no hardware.
+"""
+
+import io
+import json
+import threading
+import urllib.error
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from matrixd.providers.base import MAX_BACKOFF_S, MAX_TIMEOUT_S, Provider
+from matrixd.providers.gpu import NO_GPU, GpuProvider
+from matrixd.providers.ollama import DEFAULT_BASE_URL, OllamaProvider
+from matrixd.providers.system import SystemProvider
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def fixture(name):
+    return json.loads((FIXTURES / f"{name}.json").read_text())
+
+
+def inline(job):
+    job()
+
+
+class FakePsutil:
+    def __init__(self, data):
+        self.data = data
+        self.error = None
+        self.disk_paths = []
+
+    def _get(self, key):
+        if self.error:
+            raise self.error
+        return self.data.get(key)
+
+    def cpu_percent(self, percpu):
+        assert percpu
+        return self._get("cpu_percent")
+
+    def virtual_memory(self):
+        return SimpleNamespace(**self._get("virtual_memory") or {})
+
+    def net_io_counters(self, pernic):
+        assert pernic
+        nics = self._get("net_io_counters") or {}
+        return {name: SimpleNamespace(**nic) for name, nic in nics.items()}
+
+    def disk_usage(self, path):
+        self.disk_paths.append(path)
+        return SimpleNamespace(**self._get("disk_usage") or {})
+
+
+class NVMLError(Exception):
+    pass
+
+
+class FakeNvml:
+    NVMLError = NVMLError
+    NVML_TEMPERATURE_GPU = 0
+
+    def __init__(self, data):
+        self.data = data
+        self.init_error = None
+        self.error = None
+        self.inits = self.shutdowns = 0
+
+    def _get(self, key):
+        if self.error:
+            raise self.error
+        if key not in self.data:
+            raise NVMLError("Not Supported")
+        return self.data[key]
+
+    def nvmlInit(self):
+        if self.init_error:
+            raise self.init_error
+        self.inits += 1
+
+    def nvmlShutdown(self):
+        self.shutdowns += 1
+
+    def nvmlDeviceGetCount(self):
+        return self._get("count")
+
+    def nvmlDeviceGetHandleByIndex(self, index):
+        if self.error:
+            raise self.error
+        return index
+
+    def nvmlDeviceGetUtilizationRates(self, handle):
+        return SimpleNamespace(gpu=self._get("util_gpu"))
+
+    def nvmlDeviceGetMemoryInfo(self, handle):
+        return SimpleNamespace(
+            used=self._get("memory_used"), total=self._get("memory_total")
+        )
+
+    def nvmlDeviceGetTemperature(self, handle, sensor):
+        assert sensor == self.NVML_TEMPERATURE_GPU
+        return self._get("temperature")
+
+    def nvmlDeviceGetPowerUsage(self, handle):
+        return self._get("power_mw")
+
+
+class FakeHttp:
+    def __init__(self, data):
+        self.body = json.dumps(data).encode()
+        self.error = None
+        self.requests = []
+
+    def __call__(self, url, timeout):
+        self.requests.append((url, timeout))
+        if self.error:
+            raise self.error
+        return io.BytesIO(self.body)
+
+
+def system_source(clock, submit=inline, data=None):
+    fake = FakePsutil(fixture("system") if data is None else data)
+    provider = SystemProvider(
+        psutil=fake, disk_path="/data", clock=clock, submit=submit
+    )
+    return provider, fake
+
+
+def gpu_source(clock, submit=inline, data=None):
+    fake = FakeNvml(fixture("gpu") if data is None else data)
+    return GpuProvider(load=lambda: fake, clock=clock, submit=submit), fake
+
+
+def ollama_source(clock, submit=inline, data=None):
+    fake = FakeHttp(fixture("ollama") if data is None else data)
+    return OllamaProvider(urlopen=fake, clock=clock, submit=submit), fake
+
+
+# -- the contract every provider keeps ------------------------------------
+
+# (build, the value after a failure that follows a good read)
+SOURCES = [
+    pytest.param(system_source, lambda good: good, id="system"),
+    pytest.param(gpu_source, lambda good: good, id="gpu"),
+    pytest.param(ollama_source, lambda good: {"models": []}, id="ollama"),
+]
+
+
+@pytest.mark.parametrize(("build", "after_failure"), SOURCES)
+def test_failure_is_stale_and_never_raises(clock, build, after_failure):
+    provider, fake = build(clock)
+    assert provider.stale
+    good = provider.fetch()
+    assert not provider.stale
+
+    fake.error = OSError("gone")
+    clock.now += provider.poll_interval
+    assert provider.fetch() == after_failure(good)
+    assert provider.stale
+
+    fake.error = None
+    clock.now += MAX_BACKOFF_S
+    assert provider.fetch()
+    assert not provider.stale
+
+
+@pytest.mark.parametrize(("build", "after_failure"), SOURCES)
+def test_failures_back_off_exponentially_up_to_the_limit(clock, build, after_failure):
+    jobs = []
+
+    def submit(job):
+        jobs.append(clock.now)
+        job()
+
+    provider, fake = build(clock, submit)
+    fake.error = OSError("gone")
+    provider.fetch()
+    gaps = []
+    for _ in range(8):
+        last = jobs[-1]
+        while jobs[-1] == last:
+            clock.now += 1
+            provider.fetch()
+        gaps.append(jobs[-1] - last)
+
+    interval = provider.poll_interval
+    assert gaps == [min(interval * 2**n, MAX_BACKOFF_S) for n in range(1, 9)]
+
+
+@pytest.mark.parametrize(("build", "after_failure"), SOURCES)
+def test_hung_read_times_out_and_its_late_result_is_dropped(
+    clock, build, after_failure
+):
+    held = []
+    run_now = [True]
+
+    def submit(job):
+        job() if run_now[0] else held.append(job)
+
+    provider, _ = build(clock, submit)
+    assert provider.timeout <= MAX_TIMEOUT_S
+    good = provider.fetch()
+    run_now[0] = False
+    clock.now += provider.poll_interval
+    assert provider.fetch() == good  # in flight: the cache, still fresh
+    assert not provider.stale
+
+    clock.now += provider.timeout + 0.1
+    assert provider.fetch() == after_failure(good)
+    assert provider.stale
+    clock.now += MAX_BACKOFF_S
+    provider.fetch()
+    assert len(held) == 1  # no second read behind a hung one
+
+    held.pop()()
+    assert provider.stale
+    assert provider.fetch() == after_failure(good)
+
+
+@pytest.mark.parametrize(("build", "after_failure"), SOURCES)
+def test_read_that_returns_too_late_is_a_failure(clock, build, after_failure):
+    def slow(job):
+        clock.now += MAX_TIMEOUT_S + 1
+        job()
+
+    provider, _ = build(clock, slow)
+    provider.fetch()
+    assert provider.stale
+
+
+@pytest.mark.parametrize(("build", "after_failure"), SOURCES)
+def test_waits_for_the_poll_interval(clock, build, after_failure):
+    jobs = []
+    provider, _ = build(clock, jobs.append)
+    provider.fetch()
+    jobs.pop()()
+    clock.now += provider.poll_interval - 0.01
+    provider.fetch()
+    assert not jobs
+    clock.now += 0.01
+    provider.fetch()
+    assert len(jobs) == 1
+
+
+# -- base -------------------------------------------------------------------
+
+
+class Scripted(Provider):
+    def __init__(self, read, **kwargs):
+        super().__init__(**kwargs)
+        self.read = read
+
+
+def test_slow_read_does_not_block_the_caller():
+    release, finished = threading.Event(), threading.Event()
+    threads = []
+
+    def read():
+        threads.append(threading.get_ident())
+        release.wait(5)
+        finished.set()
+        return {"value": len(threads)}
+
+    now = [0.0]
+    provider = Scripted(read, clock=lambda: now[0])
+    assert provider.fetch() == {}  # returns while the read still waits
+    assert not finished.is_set()
+    release.set()
+    assert finished.wait(5)
+    while provider.stale:
+        pass
+    assert provider.fetch() == {"value": 1}
+
+    finished.clear()
+    now[0] += provider.poll_interval
+    provider.fetch()
+    assert finished.wait(5)
+    # psutil keeps its CPU sample per thread, so every read uses the same one.
+    assert threads[0] == threads[1] != threading.get_ident()
+
+
+def test_a_submit_that_fails_does_not_raise(clock):
+    def submit(job):
+        raise RuntimeError("can't start new thread")
+
+    provider = Scripted(dict, clock=clock, submit=submit)
+    assert provider.fetch() == {}
+    assert provider.stale
+
+
+def test_long_outage_keeps_the_longest_backoff(clock):
+    def read():
+        raise OSError("gone")
+
+    provider = Scripted(read, clock=clock, submit=inline)
+    for _ in range(2000):
+        provider.fetch()
+        clock.now += MAX_BACKOFF_S
+    assert provider.stale
+
+
+# -- system -----------------------------------------------------------------
+
+
+def test_system_success(clock):
+    provider, fake = system_source(clock)
+    first = provider.fetch()
+    # No earlier sample yet: CPU % and the network rates are unknown.
+    assert first == {
+        "cpu_percent": None,
+        "cpu_max_core": None,
+        "ram_used": 17179869184 - 4701274112,
+        "ram_total": 17179869184,
+        "net_up": None,
+        "net_down": None,
+        "disk_used": 235888893952,
+        "disk_total": 494384795648,
+    }
+    assert fake.disk_paths == ["/data"]
+    assert provider.poll_interval == 1
+
+    fake.data["net_io_counters"]["en0"]["bytes_sent"] += 4000
+    fake.data["net_io_counters"]["en0"]["bytes_recv"] += 10000
+    fake.data["net_io_counters"]["lo0"]["bytes_sent"] += 999  # loopback: not counted
+    clock.now += 2
+    second = provider.fetch()
+    assert second["cpu_percent"] == pytest.approx(65.2 / 8)
+    assert second["cpu_max_core"] == 23.5
+    assert (second["net_up"], second["net_down"]) == (2000, 5000)
+
+
+def test_system_counter_reset_gives_no_negative_rate(clock):
+    provider, fake = system_source(clock)
+    provider.fetch()
+    fake.data["net_io_counters"]["en0"] = {"bytes_sent": 0, "bytes_recv": 0}
+    clock.now += 1
+    value = provider.fetch()
+    assert (value["net_up"], value["net_down"]) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {},
+        {
+            "cpu_percent": [],
+            "virtual_memory": {},
+            "net_io_counters": {"en0": {}},
+            "disk_usage": {},
+        },
+    ],
+)
+def test_system_missing_fields(clock, data):
+    provider, _ = system_source(clock, data=data)
+    provider.fetch()
+    clock.now += 1
+    value = provider.fetch()
+    assert not provider.stale
+    assert set(value.values()) == {None}
+    assert len(value) == 8
+
+
+# -- gpu ----------------------------------------------------------------------
+
+
+def test_gpu_success(clock):
+    provider, fake = gpu_source(clock)
+    assert provider.fetch() == {
+        "status": "ok",
+        "util_percent": 37,
+        "vram_used": 6442450944,
+        "vram_total": 12884901888,
+        "temp_c": 61,
+        "power_w": 182.5,
+    }
+    clock.now += 1
+    provider.fetch()
+    assert fake.inits == 1
+    assert provider.poll_interval == 1
+
+
+def test_gpu_missing_fields(clock):
+    provider, _ = gpu_source(clock, data={"count": 1, "temperature": 50})
+    value = provider.fetch()
+    assert not provider.stale
+    assert value["temp_c"] == 50
+    assert [value[k] for k in ("util_percent", "vram_used", "power_w")] == [None] * 3
+
+
+def test_gpu_with_no_readable_field_is_a_failure_and_reopens_nvml(clock):
+    provider, fake = gpu_source(clock)
+    provider.fetch()
+    fields = fake.data
+    fake.data = {"count": 1}
+    clock.now += 1
+    provider.fetch()
+    assert provider.stale
+    assert fake.shutdowns == 1
+
+    fake.data = fields
+    clock.now += MAX_BACKOFF_S
+    provider.fetch()
+    assert not provider.stale
+    assert fake.inits == 2
+
+
+def assert_no_gpu(provider):
+    value = provider.fetch()
+    assert value["status"] == NO_GPU == "no GPU"
+    assert {v for k, v in value.items() if k != "status"} == {None}
+    assert not provider.stale
+
+
+def test_gpu_without_the_nvml_binding(clock):
+    def load():
+        raise ImportError("No module named 'pynvml'")
+
+    assert_no_gpu(GpuProvider(load=load, clock=clock, submit=inline))
+
+
+def test_gpu_without_the_nvml_library(clock):
+    provider, fake = gpu_source(clock)
+    fake.init_error = NVMLError("NVML Shared Library Not Found")
+    assert_no_gpu(provider)
+
+
+def test_gpu_without_a_device(clock):
+    provider, _ = gpu_source(clock, data={"count": 0})
+    assert_no_gpu(provider)
+
+
+# -- ollama -------------------------------------------------------------------
+
+
+def test_ollama_success(clock):
+    provider, fake = ollama_source(clock)
+    assert provider.fetch() == {
+        "models": [
+            {"name": "qwen3.6:27b", "size": 19327352832, "size_vram": 12348030976}
+        ]
+    }
+    assert DEFAULT_BASE_URL == "http://localhost:11434"
+    assert fake.requests == [(f"{DEFAULT_BASE_URL}/api/ps", provider.timeout)]
+    assert provider.poll_interval == 3
+
+
+def test_ollama_uses_the_configured_base_url(clock):
+    fake = FakeHttp({"models": []})
+    provider = OllamaProvider(
+        "http://rig:9999/", urlopen=fake, clock=clock, submit=inline
+    )
+    assert provider.fetch() == {"models": []}
+    assert fake.requests[0][0] == "http://rig:9999/api/ps"
+
+
+@pytest.mark.parametrize(
+    ("data", "models"),
+    [
+        ({}, []),
+        ({"models": None}, []),
+        ({"models": ["junk", {}]}, [{"name": None, "size": None, "size_vram": None}]),
+        (
+            {"models": [{"model": "m:7b"}]},
+            [{"name": "m:7b", "size": None, "size_vram": None}],
+        ),
+    ],
+)
+def test_ollama_missing_fields(clock, data, models):
+    provider, _ = ollama_source(clock, data=data)
+    assert provider.fetch() == {"models": models}
+    assert not provider.stale
+
+
+@pytest.mark.parametrize("body", [b"not json", b"[]", b'{"models": 3}'])
+def test_ollama_bad_reply_is_a_failure(clock, body):
+    provider, fake = ollama_source(clock)
+    fake.body = body
+    assert provider.fetch() == {"models": []}
+    assert provider.stale
+
+
+def test_ollama_unreachable_reports_no_models(clock):
+    provider, fake = ollama_source(clock, submit=lambda job: None)
+    assert provider.fetch() == {"models": []}  # nothing read yet
+    provider, fake = ollama_source(clock)
+    fake.error = urllib.error.URLError("connection refused")
+    assert provider.fetch() == {"models": []}
+    assert provider.stale

@@ -1,0 +1,9 @@
+{
+  "cpu_percent": [23.5, 16.0, 13.7, 10.0, 2.0, 0.0, 0.0, 0.0],
+  "virtual_memory": {"total": 17179869184, "available": 4701274112},
+  "net_io_counters": {
+    "lo0": {"bytes_sent": 172170240, "bytes_recv": 172170240},
+    "en0": {"bytes_sent": 2326925312, "bytes_recv": 1830035456}
+  },
+  "disk_usage": {"total": 494384795648, "used": 235888893952}
+}

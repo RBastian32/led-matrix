@@ -1,0 +1,13 @@
+{
+  "models": [
+    {
+      "name": "qwen3.6:27b",
+      "model": "qwen3.6:27b",
+      "size": 19327352832,
+      "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "details": {"format": "gguf", "family": "qwen3", "parameter_size": "27B"},
+      "expires_at": "2026-11-26T12:05:00-06:00",
+      "size_vram": 12348030976
+    }
+  ]
+}
