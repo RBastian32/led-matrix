@@ -6,6 +6,7 @@ import sys
 import time
 import tomllib
 from datetime import datetime, timedelta
+from datetime import time as day_time
 from pathlib import Path
 
 from serial.tools import list_ports as serial_list_ports
@@ -163,6 +164,16 @@ def _positive_number(value) -> bool:
     return type(value) in (int, float) and math.isfinite(value) and value > 0
 
 
+def _quiet_hours(table) -> tuple[day_time, day_time] | None:
+    """(start, end) from [quiet_hours] "HH:MM" times; None without the table."""
+    if table is None:
+        return None
+    start, end = (
+        datetime.strptime(table[key], "%H:%M").time() for key in ("start", "end")
+    )
+    return start, end
+
+
 def load_settings(path: str | Path) -> dict:
     """What run and sim need besides load_config; ValueError if unusable.
 
@@ -202,6 +213,10 @@ def load_settings(path: str | Path) -> dict:
     for key, good in checks.items():
         if not good:
             raise ValueError(f"bad config {path}: bad {key}")
+    try:
+        settings["quiet_hours"] = _quiet_hours(config.get("quiet_hours"))
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"bad config {path}: bad [quiet_hours]") from error
     return settings
 
 
@@ -223,7 +238,15 @@ def build_rotation(
         _log,
         nfl_team=settings["nfl_team"],
     )
-    return Rotation(entries, providers, width, height, now, _log)
+    return Rotation(
+        entries,
+        providers,
+        width,
+        height,
+        now,
+        _log,
+        quiet_hours=settings["quiet_hours"],
+    )
 
 
 def _log(message: str) -> None:

@@ -1,9 +1,9 @@
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
 
 import pytest
-from matrixd.celebrations import Celebration
+from matrixd.celebrations import Celebration, ScoreWatch, frame_rate
 from matrixd.render.fonts import TINY
 from matrixd.render.text import text, text_width
 from matrixd.scheduler import Rotation, build_entries
@@ -193,12 +193,18 @@ def test_rotation_starts_and_ends_live_mode_and_expires_final():
     assert frame(1852) == expected("clock", 1852, 1852)
 
 
-def _scoring_rotation(team="PHI"):
+def _scoring_rotation(team="PHI", quiet_hours=None, now=NOW):
     provider = SimpleNamespace(stale=False, game=GAME)
     provider.fetch = lambda: {"games": [provider.game]}
     entries = build_entries(["clock"], {}, 24, print, nfl_team=team)
     rotation = Rotation(
-        entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print
+        entries,
+        {"nfl_scoreboard": provider},
+        32,
+        16,
+        lambda _: now,
+        print,
+        quiet_hours=quiet_hours,
     )
     return rotation, provider
 
@@ -275,3 +281,83 @@ def test_another_favorite_gets_no_celebration():
     provider.game = GAME | {"home": {"abbr": "DAL", "score": 23}}
     rotation.render(1)
     assert not rotation.celebrating
+
+
+def _scored(away, home, **changes):
+    return (
+        GAME
+        | {
+            "away": GAME["away"] | {"score": away},
+            "home": GAME["home"] | {"score": home},
+        }
+        | changes
+    )
+
+
+@pytest.mark.parametrize(
+    "plays",
+    [
+        # Another score comes between the touchdown and the safety.
+        [(6, 3, "7:42", ["opponent"]), (8, 3, "7:42", ["safety"])],
+        # The try is missed, and the safety comes after more play.
+        [(6, 0, "7:30", []), (8, 0, "6:10", ["safety"])],
+        [(8, 0, "6:10", ["safety"])],
+    ],
+)
+def test_conversion_suppression_ends_with_the_try(plays):
+    watch = ScoreWatch("PHI")
+    watch.update(_scored(0, 0))
+    assert watch.update(_scored(6, 0)) == ["td"]
+    for away, home, clock, kinds in plays:
+        assert watch.update(_scored(away, home, clock=clock)) == kinds
+
+
+def test_both_teams_scoring_between_reads_celebrates_both():
+    rotation, provider = _scoring_rotation()
+    provider.game = _scored(0, 0)
+    rotation.render(0)
+    provider.game = _scored(3, 3)
+    seconds = Celebration("fg", 32, 16).seconds
+    for at, kind, since in [
+        (1, "fg", 0),
+        (1 + seconds, "opponent", 0),
+        (1.5 + seconds, "opponent", 0.5),
+    ]:
+        frame = rotation.render(at)
+        assert rotation.celebrating
+        assert frame.tobytes() == Celebration(kind, 32, 16).draw(since).tobytes()
+    rotation.render(1 + 2 * seconds)
+    assert not rotation.celebrating
+
+
+@pytest.mark.parametrize(
+    ("now", "quiet"),
+    [
+        ((22, 59), False),
+        ((23, 0), True),
+        ((2, 0), True),
+        ((7, 29), True),
+        ((7, 30), False),
+    ],
+)
+@pytest.mark.parametrize(
+    ("score", "kind"),
+    [((3, 0), "fg"), ((2, 0), "safety"), ((0, 7), "opponent")],
+)
+def test_no_flashing_in_quiet_hours(now, quiet, score, kind):
+    hours = time(23), time(7, 30)
+    at = NOW.replace(hour=now[0], minute=now[1])
+    rotation, provider = _scoring_rotation(quiet_hours=hours, now=at)
+    provider.game = _scored(0, 0)
+    rotation.render(0)
+    provider.game = _scored(*score)
+    frames = [rotation.render(1 + step / 4).tobytes() for step in range(5)]
+    assert rotation.celebrating
+    assert (len(set(frames)) == 1) == quiet
+    assert frames[0] == Celebration(kind, 32, 16).draw(0).tobytes()
+
+
+@pytest.mark.parametrize(("configured", "animating"), [(10, 30), (30, 30), (60, 30)])
+def test_celebrations_run_at_30_fps(configured, animating):
+    assert frame_rate(configured, True) == animating
+    assert frame_rate(configured, False) == configured

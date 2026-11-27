@@ -56,7 +56,7 @@ _WING_SECONDS = 0.15
 
 def frame_rate(fps: int, animating: bool) -> int:
     """The frames per second to run at, given the configured `fps`."""
-    return max(fps, FPS) if animating else fps
+    return FPS if animating else fps
 
 
 class ScoreWatch:
@@ -65,43 +65,52 @@ class ScoreWatch:
     def __init__(self, team: str):
         self.team = team
         self._last: tuple | None = None  # (game, {side: score})
-        self._after_td: set[str] = set()  # sides whose conversion is still to come
+        # Sides whose try is still to come, and the game clock at the touchdown.
+        self._after_td: set[str] = set()
+        self._td_time: tuple | None = None
 
-    def update(self, game: dict | None) -> str | None:
-        """The celebration for what changed, if any.
+    def update(self, game: dict | None) -> list[str]:
+        """The celebrations for what changed, the favorite's first.
 
         None for `game` (no data, or stale data) forgets the score, so the next
         game seen is a first sight.
         """
         if game is None:
             self._last = None
-            return None
+            return []
         key = game_key(game)
         teams = {side: game.get(side) or {} for side in ("away", "home")}
         scores = {side: team.get("score") for side, team in teams.items()}
         last, self._last = self._last, (key, scores)
         if last is None or last[0] != key:
             self._after_td.clear()
-            return None
+            return []
+        # The try is untimed: once the clock has moved, it is over.
+        game_time = game.get("period"), game.get("clock")
+        if game_time != self._td_time:
+            self._after_td.clear()
+        changes = {
+            side: new - last[1][side]
+            for side, new in scores.items()
+            if None not in (new, last[1][side]) and new != last[1][side]
+        }
         found = []  # (is the opponent's, kind): the favorite's sorts first
-        for side, new in scores.items():
-            old = last[1][side]
-            if old is None or new is None or new == old:
-                continue
-            points = new - old
-            conversion = side in self._after_td and points in (1, 2)
-            self._after_td.discard(side)
-            if points == 6:  # 7 and 8 already include the conversion
-                self._after_td.add(side)
+        for side, points in changes.items():
             kind = _BY_POINTS.get(points)
-            if kind and not conversion:
+            if kind and not (side in self._after_td and points in (1, 2)):
                 ours = teams[side].get("abbr") == self.team
                 found.append((not ours, kind if ours else "opponent"))
-        return min(found)[1] if found else None
+        if changes:  # Any score ends an earlier try.
+            self._after_td = {side for side, points in changes.items() if points == 6}
+            self._td_time = game_time  # 7 and 8 already include the try
+        return [kind for _, kind in sorted(found)]
 
 
 class Celebration:
-    """draw(t) -> the frame `t` seconds in; it is over after `seconds`."""
+    """draw(t) -> the frame `t` seconds in; it is over after `seconds`.
+
+    A steady frame does not pulse or flash, for quiet hours.
+    """
 
     def __init__(self, kind: str, width: int, height: int):
         self.kind = kind
@@ -116,7 +125,7 @@ class Celebration:
         """draw(), starting over each time it ends: for previews."""
         return self.draw(elapsed % self.seconds)
 
-    def draw(self, elapsed: float) -> Image.Image:
+    def draw(self, elapsed: float, steady: bool = False) -> Image.Image:
         canvas = new_canvas(*self.size)
         if self.kind == "td":
             if elapsed < _EAGLE_SECONDS:
@@ -125,10 +134,11 @@ class Celebration:
                 self._scroll(canvas, elapsed - _EAGLE_SECONDS)
         elif self.kind == "opponent":
             # One calm pulse a second, never fully dark.
-            red = round(32 + 96 * (1 + math.cos(math.tau * elapsed)) / 2)
+            phase = 0 if steady else elapsed
+            red = round(32 + 96 * (1 + math.cos(math.tau * phase)) / 2)
             canvas.paste((red, 0, 0), (0, 0, *self.size))
         else:
-            self._flash(canvas, elapsed)
+            self._flash(canvas, 0 if steady else elapsed)
         return canvas
 
     def _eagle(self, canvas: Image.Image, elapsed: float) -> None:

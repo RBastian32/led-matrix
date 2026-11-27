@@ -223,8 +223,8 @@ def test_panel_celebration_preview(kind, board, run, clock):
     assert len(board.payloads(protocol.TYPE_FRAME)) >= 1
 
 
-@pytest.mark.parametrize(("animating", "rate"), [(False, 10), (True, 30)])
-def test_stream_runs_at_30_fps_while_animating(animating, rate, board, clock):
+@pytest.mark.parametrize("fps", [10, 60])
+def test_stream_runs_at_30_fps_only_while_animating(fps, board, clock):
     link = Transport(
         32,
         16,
@@ -237,10 +237,15 @@ def test_stream_runs_at_30_fps_while_animating(animating, rate, board, clock):
     )
     black = [(0, 0, 0)] * 512
 
+    animating = True
+
     def render(frame, elapsed):
+        nonlocal animating
+        animating = elapsed < 0.5 - 1e-6
         # RGB565 keeps red in steps of 8, and an identical frame is not sent.
         return [(frame * 8 % 256, 0, 0), *black[1:]]
 
-    stream(render, link, 10, 1, clock, clock.sleep, lambda: animating)
+    stream(render, link, fps, 1, clock, clock.sleep, lambda: animating)
     times = board.times(protocol.TYPE_FRAME)
-    assert times[1] - times[0] == pytest.approx(1 / rate)
+    assert times[1] - times[0] == pytest.approx(1 / 30)
+    assert times[-1] - times[-2] == pytest.approx(1 / fps)

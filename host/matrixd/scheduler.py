@@ -1,13 +1,14 @@
 """The screen rotation (SPEC §5.5): one screen at a time, each for its turn.
 
 The favorite’s live game temporarily replaces the normal rotation, and a score
-change in it takes over the panel for a celebration.
+change in it takes over the panel for a celebration, which does not flash in
+quiet hours.
 """
 
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, time
 
 from PIL import Image
 
@@ -125,7 +126,10 @@ class Rotation:
         height: int,
         now: Callable[[float], datetime],  # elapsed -> local time
         log: Callable[[str], None],
+        *,
+        quiet_hours: tuple[time, time] | None = None,  # (start, end), local
     ):
+        self.quiet_hours = quiet_hours
         self.entries = entries
         self._live_entries = next(
             (entry.live_rotation for entry in entries if entry.live_rotation), ()
@@ -140,6 +144,7 @@ class Rotation:
             else None
         )
         self._celebration: tuple[Celebration, float] | None = None  # and its start
+        self._waiting: list[str] = []  # kinds to play after it
         # Only the providers that a screen reads are polled.
         needed = {
             name
@@ -203,16 +208,29 @@ class Rotation:
         if self._scores:
             # The final too: the winning score can arrive as the game ends.
             game = live or (self._final[0] if self._final else None)
-            if kind := self._scores.update(None if ctx.nfl_scoreboard_stale else game):
-                self._celebration = Celebration(kind, *self.size), elapsed
+            self._waiting += self._scores.update(
+                None if ctx.nfl_scoreboard_stale else game
+            )
         if self._celebration:
             celebration, start = self._celebration
             # The margin absorbs float error in summed frame periods.
-            if elapsed - start + 1e-6 < celebration.seconds:
-                self._index, self._since = 0, None  # then a fresh turn
-                return celebration.draw(elapsed - start)
-            self._celebration = None
-        return None
+            if elapsed - start + 1e-6 >= celebration.seconds:
+                self._celebration = None
+        if not self._celebration and self._waiting:
+            self._celebration = Celebration(self._waiting.pop(0), *self.size), elapsed
+        if not self._celebration:
+            return None
+        celebration, start = self._celebration
+        self._index, self._since = 0, None  # then a fresh turn
+        return celebration.draw(elapsed - start, self._quiet(ctx.now))
+
+    def _quiet(self, now: datetime) -> bool:
+        if not self.quiet_hours:
+            return False
+        start, end = self.quiet_hours
+        if start <= end:
+            return start <= now.time() < end
+        return now.time() >= start or now.time() < end  # across midnight
 
     def _track_final(self, ctx: Context, live: dict | None, elapsed: float) -> None:
         if self._final and elapsed >= self._final[1]:

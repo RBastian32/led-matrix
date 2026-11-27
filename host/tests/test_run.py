@@ -1,7 +1,7 @@
 """'matrixd run' and the sim rotation, with a fake board, clock and providers."""
 
 import itertools
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 import pytest
 from matrixd import protocol
@@ -477,3 +477,29 @@ def test_nfl_next_in_run_and_sim(run, providers, tmp_path, clock, now):
     assert frames[10] == run.frame_at(1)
     assert frames[0] != frames[10]
     assert frames[20] != frames[10]
+
+
+@pytest.mark.parametrize(
+    ("table", "hours"),
+    [
+        ("", None),
+        ('[quiet_hours]\nstart = "23:00"\nend = "07:30"', (time(23), time(7, 30))),
+    ],
+)
+def test_quiet_hours_reach_the_rotation(table, hours, tmp_path, providers, now):
+    settings = load_settings(write_config(tmp_path, top=table))
+    assert build_rotation(settings, 32, 16, providers, now).quiet_hours == hours
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "quiet_hours = 1",
+        '[quiet_hours]\nstart = "23:00"',
+        '[quiet_hours]\nstart = "late"\nend = "07:30"',
+        '[quiet_hours]\nstart = "23:00"\nend = 7',
+    ],
+)
+def test_bad_quiet_hours_are_rejected(table, tmp_path):
+    with pytest.raises(ValueError, match="quiet_hours"):
+        load_settings(write_config(tmp_path, top=table))
