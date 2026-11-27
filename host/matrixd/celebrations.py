@@ -8,7 +8,7 @@ from matrixd.render.canvas import new_canvas
 from matrixd.render.fonts import NORMAL, SMALL
 from matrixd.render.text import text, text_width
 from matrixd.screens.base import WHITE
-from matrixd.screens.nfl_live import identity, same_game
+from matrixd.screens.nfl_live import SIDES, identity, same_game
 from matrixd.screens.nfl_next import EAGLES_GREEN, EAGLES_SILVER
 
 FPS = 30
@@ -77,14 +77,14 @@ class ScoreWatch:
         read leaves the last one standing.
         """
         if game is None:
-            self._unseen = {"away", "home"}
+            self._unseen = set(SIDES)
             return []
         if self._game is None or not same_game(self._game, game):
             self._scores = {}  # nothing to compare: a first sight
             self._after_td.clear()
         self._game = identity(game, self._game)
         found = []  # (is the opponent's, kind): the favorite's sorts first
-        for side in ("away", "home"):
+        for side in SIDES:
             team = game.get(side) or {}
             new = team.get("score")
             if new is None:

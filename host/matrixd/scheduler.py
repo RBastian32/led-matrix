@@ -255,11 +255,8 @@ class Rotation:
             for game in self._live.favorite_games(ctx):
                 if game.get("state") == "post" and same_game(self._game, game):
                     self._game = identity(game, self._game)
-                    if self._final:
-                        last, expires = self._final
-                        self._final = keep_scores(game, last), expires
-                    else:
-                        self._final = game, elapsed + 30 * 60
+                    last, expires = self._final or (game, elapsed + 30 * 60)
+                    self._final = keep_scores(game, last), expires
                     break
 
     def freeze(self) -> None:

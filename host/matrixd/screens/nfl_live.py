@@ -66,7 +66,7 @@ def _down(game, width):
 
 
 _IDENTITY = ("id", "kickoff")
-_SIDES = ("away", "home")
+SIDES = ("away", "home")
 
 
 def _abbr(game: dict, side: str) -> str | None:
@@ -76,7 +76,7 @@ def _abbr(game: dict, side: str) -> str | None:
 def keep_scores(game: dict, last: dict) -> dict:
     """`game`, with the score from `last` for a side that this read lacks."""
     kept = {}
-    for side in _SIDES:
+    for side in SIDES:
         team = game.get(side) or {}
         if team.get("score") is None:
             kept[side] = team | {"score": (last.get(side) or {}).get("score")}
@@ -90,7 +90,7 @@ def same_game(a: dict, b: dict) -> bool:
     then the ids decide, else the kickoffs, and reads that share neither are
     taken to match.
     """
-    for side in _SIDES:
+    for side in SIDES:
         teams = _abbr(a, side), _abbr(b, side)
         if all(teams) and teams[0] != teams[1]:
             return False
@@ -105,7 +105,7 @@ def identity(game: dict, known: dict | None = None) -> dict:
     if known is None or not same_game(known, game):
         known = {}
     return {key: game.get(key) or known.get(key) for key in _IDENTITY} | {
-        side: {"abbr": _abbr(game, side) or _abbr(known, side)} for side in _SIDES
+        side: {"abbr": _abbr(game, side) or _abbr(known, side)} for side in SIDES
     }
 
 

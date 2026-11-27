@@ -486,16 +486,9 @@ def test_another_opponent_is_a_first_sight():
 
 
 def test_the_final_of_another_matchup_is_not_taken():
+    rotation, provider = _scoring_rotation()
     current = {"games": [GAME]}
-    provider = SimpleNamespace(fetch=lambda: current, stale=False)
-    rotation = Rotation(
-        build_entries(["clock"], {}, 24, print, nfl_team="PHI"),
-        {"nfl_scoreboard": provider},
-        32,
-        16,
-        lambda _: NOW,
-        print,
-    )
+    provider.fetch = lambda: current
     rotation.render(0)
     final = GAME | {"state": "post"}
     current["games"] = [_unnamed(28, 17, "CHI", state="post"), final]
