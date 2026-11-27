@@ -15,12 +15,10 @@ _SLATE_STEP_SECONDS = 0.5
 _SLATE_PAUSE_STEPS = 3
 
 
-def _draw_line(canvas, label, y, color=WHITE, *, left=1, right=1):
+def _draw_line(canvas, label, y, color=WHITE, *, left=1, right=1, font=TINY):
     width = canvas.width - left - right
-    for font in (NORMAL, TINY):
-        if text_width(label, font) <= width and y + font.height < canvas.height:
-            text(canvas, left + width // 2, y, label, font, color, "center")
-            break
+    if text_width(label, font) <= width and y + font.height < canvas.height:
+        text(canvas, left + width // 2, y, label, font, color, "center")
 
 
 def _clock(game):
@@ -30,6 +28,23 @@ def _clock(game):
     period = game.get("period") or 0
     label = "OT" if period == 5 else f"{period - 4}OT" if period > 5 else f"Q{period}"
     return " ".join(part for part in (label if period > 0 else "", clock) if part)
+
+
+def _draw_clock(canvas, label, y, inset):
+    width = canvas.width - 2 * inset
+    if text_width(label, TINY) <= width:
+        _draw_line(canvas, label, y, left=inset, right=inset)
+        return
+
+    period, _, clock = label.partition(" ")
+    period_width = text_width(period, TINY)
+    clock_width = text_width(clock, TINY)
+    # Tighten the gap before the time so all digits fit inside the border.
+    gap = min(TINY.width, width - period_width - clock_width)
+    if clock and gap >= 0 and y + TINY.height < canvas.height:
+        left = canvas.width // 2 - (period_width + gap + clock_width) // 2
+        text(canvas, left, y, period, TINY, WHITE)
+        text(canvas, left + period_width + gap, y, clock, TINY, WHITE)
 
 
 def _down(game, width):
@@ -104,11 +119,12 @@ class NflLive(Screen):
                 text(canvas, ctx.width - 4, 6, "F", TINY, WHITE)
         elif "HALFTIME" in (game.get("detail") or "").upper():
             if game.get("red_zone") or text_width("HALFTIME", TINY) > ctx.width:
-                _draw_line(canvas, "HALF", 5)
+                font = NORMAL if text_width("HALF", NORMAL) <= ctx.width - 2 else TINY
+                _draw_line(canvas, "HALF", 5, font=font)
             else:
                 _draw_line(canvas, "HALFTIME", 5, left=0, right=0)
         else:
-            _draw_line(canvas, _clock(game), 1)
+            _draw_clock(canvas, _clock(game), 1, int(bool(game.get("red_zone"))))
             _draw_line(canvas, _down(game, ctx.width - 2), 8)
 
         if not final and game.get("red_zone"):

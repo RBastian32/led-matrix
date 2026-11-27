@@ -3,6 +3,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from matrixd.render.fonts import TINY
+from matrixd.render.text import text, text_width
 from matrixd.scheduler import Rotation, build_entries
 from matrixd.screens.base import Context
 from matrixd.screens.nfl_live import NflLive, NflSlate
@@ -35,6 +37,75 @@ GAME = {
 def test_live_golden(name, elapsed, changes, golden):
     ctx = Context(32, 16, NOW, elapsed)
     golden(NflLive("PHI").render_game(ctx, GAME | changes), f"nfl_live_{name}")
+
+
+@pytest.mark.parametrize(
+    ("period", "clock", "prefix", "down", "shown_down"),
+    [
+        (1, "15:00", "Q1", "3rd & 10", "3RD&10"),
+        (5, "10:00", "OT", "4th & Goal", "4&GOAL"),
+        (6, "10:00", "2OT", "4th & Goal", "4&GOAL"),
+        (6, "7:42", "2OT", "3rd & 10", "3RD&10"),
+        (3, None, "Q3", None, ""),
+        (0, "7:42", "", None, ""),
+    ],
+)
+@pytest.mark.parametrize("red_zone", [False, True])
+def test_live_situation_fits(period, clock, prefix, down, shown_down, red_zone):
+    ctx = Context(32, 16, NOW, 5)
+    game = GAME | dict(
+        period=period, clock=clock, down_distance=down, red_zone=red_zone
+    )
+    frame = NflLive("PHI").render_game(ctx, game)
+    inset = int(red_zone)
+    width = ctx.width - 2 * inset
+    expected = ctx.canvas()
+    label = " ".join(filter(None, (prefix, clock)))
+    if text_width(label, TINY) <= width:
+        text(expected, 16, 1, label, TINY, (255, 255, 255), "center")
+    else:
+        prefix_width = text_width(prefix, TINY)
+        clock_width = text_width(clock, TINY)
+        gap = min(3, width - prefix_width - clock_width)
+        left = 16 - (prefix_width + gap + clock_width) // 2
+        text(expected, left, 1, prefix, TINY, (255, 255, 255))
+        text(expected, left + prefix_width + gap, 1, clock, TINY, (255, 255, 255))
+    text(expected, 16, 8, shown_down, TINY, (255, 255, 255), "center")
+    bounds = (inset, inset, ctx.width - inset, ctx.height - inset)
+    assert frame.crop(bounds).tobytes() == expected.crop(bounds).tobytes()
+
+
+@pytest.mark.parametrize(("away", "home"), [("KC 7", "SF 3"), ("JAX 38", "DAL 17")])
+def test_live_scores_fit_with_possession_dot(away, home):
+    ctx = Context(32, 16, NOW)
+    game = GAME | {
+        side: {"abbr": label.split()[0], "score": int(label.split()[1])}
+        for side, label in (("away", away), ("home", home))
+    }
+    frame = NflLive("PHI").render_game(ctx, game)
+    glyphs = ctx.canvas()
+    text(glyphs, 17, 1, away, TINY, (255, 255, 255), "center")
+    text(glyphs, 17, 8, home, TINY, (255, 255, 255), "center")
+    glyphs.putpixel((2, 3), (255, 255, 255))
+    assert frame.convert("L").point(lambda value: bool(value) * 255).tobytes() == (
+        glyphs.convert("L").tobytes()
+    )
+
+
+def test_slate_scroll_renders_complete_rows():
+    game = GAME | {
+        "away": {"abbr": "JAX", "score": 38},
+        "period": 6,
+        "clock": "10:00",
+    }
+    ctx = Context(32, 16, NOW, nfl_scoreboard={"games": [game]})
+    row = "JAX 38-17 DAL 2OT 10:00"
+    screen = NflSlate()
+    for step in range(len(row) - 8 + 1):
+        expected = ctx.canvas()
+        text(expected, 0, 1, row[step : step + 8], TINY, (255, 255, 255))
+        actual = screen.render(replace(ctx, elapsed=step * 0.5))
+        assert actual.tobytes() == expected.tobytes()
 
 
 def test_pulse_and_configurable_page_duration():
