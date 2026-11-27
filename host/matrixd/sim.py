@@ -3,6 +3,7 @@
 import math
 import re
 import signal
+import stat
 import sys
 import time
 from collections.abc import Callable
@@ -14,7 +15,7 @@ Render = Callable[[float], Image.Image]  # seconds in -> frame
 
 # A PNG text chunk that marks the frames sim wrote, and so may replace.
 MARK = ("Software", "matrixd sim")
-FRAME_NAME = re.compile(r"frame_(\d{5,})\.png", re.IGNORECASE)
+FRAME_NAME = re.compile(r"frame_\d{5,}\.png", re.IGNORECASE)
 
 
 def _enlarge(frame: Image.Image, scale: int) -> Image.Image:
@@ -29,6 +30,10 @@ def largest_scale(width: int, height: int) -> int:
 
 def _written_by_sim(path: Path) -> bool:
     try:
+        # sim makes no links, and a link may lead to a file outside --out.
+        info = path.lstat()
+        if not (stat.S_ISREG(info.st_mode) and info.st_nlink == 1):
+            return False
         with Image.open(path) as image:
             return image.info.get(MARK[0]) == MARK[1]
     except (OSError, ValueError, Image.DecompressionBombError):
@@ -38,18 +43,14 @@ def _written_by_sim(path: Path) -> bool:
 def write_pngs(render: Render, out: str, scale: int, fps: int, seconds: float) -> int:
     """Writes frame_00000.png onwards into `out`, as fast as it can.
 
-    Higher-numbered frames left there by an earlier run are deleted. Writes
+    Other frames left there by an earlier run are deleted. Writes
     nothing if a file with a frame name is not one that sim wrote.
     """
     directory = Path(out)
     try:
         directory.mkdir(parents=True, exist_ok=True)
         # Any case: on macOS FRAME_00000.PNG and frame_00000.png are one file.
-        earlier = {
-            path: int(match[1])
-            for path in directory.iterdir()
-            if (match := FRAME_NAME.fullmatch(path.name))
-        }
+        earlier = [p for p in directory.iterdir() if FRAME_NAME.fullmatch(p.name)]
         for path in sorted(earlier):
             if not _written_by_sim(path):
                 print(
@@ -61,13 +62,21 @@ def write_pngs(render: Render, out: str, scale: int, fps: int, seconds: float) -
         info = PngImagePlugin.PngInfo()
         info.add_text(*MARK)
         number = 0
+        written = set()
         # At least one frame; the margin keeps float error from adding one.
         while number == 0 or number / fps < seconds - 1e-6:
             image = _enlarge(render(number / fps), scale)
-            image.save(directory / f"frame_{number:05d}.png", pnginfo=info)
+            path = directory / f"frame_{number:05d}.png"
+            # A new file each time: never write through what is already there.
+            path.unlink(missing_ok=True)
+            with path.open("xb") as file:
+                image.save(file, "PNG", pnginfo=info)
+            written.add(path.name)
             number += 1
-        for path, old in earlier.items():
-            if old >= number:
+        # Listed again: on macOS a new frame replaces its other-case spelling.
+        stale = {p.name for p in earlier} - written
+        for path in list(directory.iterdir()):
+            if path.name in stale:
                 path.unlink()
     except OSError as error:
         print(f"matrixd sim: cannot write to {out}: {error}", file=sys.stderr)
@@ -83,7 +92,10 @@ def show_window(
     seconds: float | None,
     clock=time.monotonic,
 ) -> int:
-    """Shows the frames until the window closes or `seconds` pass."""
+    """Shows the frames until the window closes or `seconds` pass.
+
+    Returns 1 if a frame cannot be rendered or shown.
+    """
     try:
         # Imported here: only the window needs Tk.
         import tkinter
@@ -101,17 +113,25 @@ def show_window(
     label = tkinter.Label(root, borderwidth=0)
     label.pack()
     stop = False
+    failure = None
     start = clock()
     due = 0.0  # when the current frame was due, in seconds from the start
 
     def tick() -> None:
-        nonlocal due
+        nonlocal due, failure
         elapsed = clock() - start
         if stop or (seconds is not None and elapsed >= seconds - 1e-6):
             root.destroy()
             return
-        photo = ImageTk.PhotoImage(_enlarge(render(elapsed), scale), master=root)
-        label.configure(image=photo)
+        try:
+            image = _enlarge(render(elapsed), scale)
+            photo = ImageTk.PhotoImage(image, master=root)
+            label.configure(image=photo)
+        except Exception as error:  # noqa: BLE001 (whatever failed, close)
+            # Tk would print it and wait for a next tick that never comes.
+            failure = error
+            root.destroy()
+            return
         label.image = photo  # Tk keeps no reference of its own.
         now = clock() - start  # after the time it took to render and show
         due = max(due + 1 / fps, now)  # a late frame is not made up
@@ -130,6 +150,9 @@ def show_window(
         root.mainloop()
     finally:
         signal.signal(signal.SIGINT, previous)
+    if failure is not None:
+        print(f"matrixd sim: cannot show a frame: {failure!r}", file=sys.stderr)
+        return 1
     return 0
 
 

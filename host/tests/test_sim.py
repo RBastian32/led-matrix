@@ -1,6 +1,7 @@
 """matrixd sim: PNG output, and the window with a fake Tk."""
 
 import sys
+from pathlib import Path
 from types import ModuleType
 
 import PIL
@@ -262,3 +263,53 @@ def test_the_largest_scale_is_accepted(fake_tk, clock):
     assert main(["sim", "--scale", "418"], clock=clock) == 0
     [root] = fake_tk.roots
     assert [image.size for image in root.shown] == [(32 * 418, 16 * 418)]
+
+
+@pytest.mark.parametrize("link", [Path.symlink_to, Path.hardlink_to])
+@pytest.mark.parametrize("name", ["frame_00000.png", "frame_00099.png"])
+def test_a_link_to_a_marked_frame_stops_the_export(tmp_path, capsys, link, name):
+    argv = ["sim", "--scale", "1", "--seconds", "1", "--out"]
+    assert main([*argv, str(tmp_path / "other")]) == 0
+    external = tmp_path / "other" / "frame_00005.png"
+    before = external.read_bytes()
+    out = tmp_path / "frames"
+    out.mkdir()
+    link(out / name, external)
+    capsys.readouterr()
+    assert main([*argv, str(out)]) == 2
+    assert [p.name for p in out.iterdir()] == [name]
+    assert (out / name).samefile(external)
+    assert external.read_bytes() == before
+    assert name in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["FRAME_00000.PNG", "frame_000000.png"])
+def test_another_spelling_of_a_frame_is_not_kept(tmp_path, name):
+    out = tmp_path / "frames"
+    argv = ["sim", "--out", str(out), "--scale", "1", "--fps", "5"]
+    assert main([*argv, "--seconds", "0.8"]) == 0
+    (out / "frame_00000.png").rename(out / name)
+    assert main([*argv, "--seconds", "0.8"]) == 0
+    assert sorted(p.name for p in out.iterdir()) == [
+        f"frame_{n:05d}.png" for n in range(4)
+    ]
+
+
+@pytest.mark.parametrize("fails_on", [1, 3])
+def test_a_display_failure_closes_the_window(
+    fake_tk, clock, monkeypatch, capsys, fails_on
+):
+    shown = []
+
+    def photo(image, master):
+        shown.append(image)
+        if len(shown) == fails_on:
+            raise MemoryError("no room for the image")
+        return FakePhotoImage(image, master)
+
+    monkeypatch.setattr(sys.modules["PIL.ImageTk"], "PhotoImage", photo)
+    assert main(["sim", "--seconds", "5"], clock=clock) == 1
+    [root] = fake_tk.roots
+    assert root.destroyed
+    assert len(shown) == fails_on
+    assert "no room for the image" in capsys.readouterr().err

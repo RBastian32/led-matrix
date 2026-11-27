@@ -18,9 +18,10 @@ From `led-matrix/host`:
   is a usage error.
 - `uv run python -m matrixd sim --out DIR`: writes the frames as numbered PNG
   files instead (default: one full cycle). Each file is marked as written by
-  the simulator. Marked frames in `DIR` are replaced, and those left by a longer
-  earlier run are deleted. If a file with a frame name (`frame_00000.png`) has
-  no mark, nothing is written or deleted. Other files are left alone.
+  the simulator. Marked frames in `DIR` are replaced, and those left by an
+  earlier run that the new one does not write are deleted. If a file with a
+  frame name (`frame_00000.png`) has no mark, or is a symbolic or hard link,
+  nothing is written or deleted. Other files are left alone.
 - `uv run python -m matrixd send-test text "MESSAGE"`: shows the message on the
   panel, centred if it fits, otherwise scrolling. It runs for 10 s unless
   `--seconds` says otherwise.
