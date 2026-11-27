@@ -262,7 +262,7 @@ def frame_source(
         return lambda frame, elapsed: pixels(showcase.draw(elapsed))
     if name in celebrations.KINDS:
         preview = Celebration(name, width, height)
-        return lambda frame, elapsed: pixels(preview.draw(elapsed % preview.seconds))
+        return lambda frame, elapsed: pixels(preview.loop(elapsed))
     if name in PATTERNS:
         return lambda frame, elapsed: PATTERNS[name](width, height, frame)
     if name == "demo":
@@ -283,7 +283,7 @@ def stream(
 ) -> int:
     """Streams render's frames for `seconds` or until Ctrl+C, then sums up.
 
-    The frame rate rises to at least celebrations.FPS while animating() is true.
+    While animating() is true, the frame rate is the animation one.
     """
     start = next_tick = clock()
     end = next_tick + seconds
@@ -295,7 +295,7 @@ def stream(
         while frame == 0 or next_tick < end - 1e-6:
             link.poll(end)
             payload = protocol.pack_frame(render(frame, next_tick - start))
-            period = 1 / (max(fps, celebrations.FPS) if animating() else fps)
+            period = 1 / celebrations.frame_rate(fps, animating())
             if clock() < end:  # Checked after rendering, just before the write.
                 sent += link.send_frame(payload, period)
             frame += 1
@@ -324,10 +324,10 @@ def sim_command(
     providers: dict | None,
     now,
 ) -> int:
-    animating = None
+    animating = lambda: False
     if args.celebration:
         preview = Celebration(args.celebration, width, height)
-        render = lambda elapsed: preview.draw(elapsed % preview.seconds)
+        render = preview.loop
         cycle_seconds = lambda: preview.seconds
     elif settings is None:
         showcase = Showcase(width, height)
@@ -389,12 +389,8 @@ def main(
     if args.command == "list-ports":
         return list_ports_command(serial_port, list_ports)
     if args.command in ("sim", "send-test") and args.fps is None:
-        preview = (
-            args.celebration
-            if args.command == "sim"
-            else args.pattern in celebrations.KINDS
-        )
-        args.fps = celebrations.FPS if preview else DEFAULT_FPS
+        kind = args.celebration if args.command == "sim" else args.pattern
+        args.fps = celebrations.FPS if kind in celebrations.KINDS else DEFAULT_FPS
     if args.command == "sim":
         largest = largest_scale(width, height)
         if args.scale > largest:

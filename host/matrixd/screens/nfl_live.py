@@ -65,6 +65,11 @@ def _down(game, width):
     return ""
 
 
+def game_key(game: dict) -> tuple:
+    """What tells one game from another."""
+    return (game["id"],) if game.get("id") else (game.get("kickoff"),)
+
+
 def _score(team):
     score = team.get("score")
     return "-" if score is None else str(score)

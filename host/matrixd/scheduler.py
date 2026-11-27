@@ -17,7 +17,7 @@ from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
 from matrixd.screens.local_ai import LocalAi
 from matrixd.screens.nfl_live import PAGE_SECONDS as NFL_LIVE_PAGE_SECONDS
-from matrixd.screens.nfl_live import NflLive, NflSlate
+from matrixd.screens.nfl_live import NflLive, NflSlate, game_key
 from matrixd.screens.nfl_next import PAGE_SECONDS as NFL_PAGE_SECONDS
 from matrixd.screens.nfl_next import NflNext
 from matrixd.screens.vitals import PAGE_SECONDS, Vitals
@@ -214,19 +214,15 @@ class Rotation:
             self._celebration = None
         return None
 
-    @staticmethod
-    def _key(game: dict) -> tuple:
-        return (game["id"],) if game.get("id") else (game.get("kickoff"),)
-
     def _track_final(self, ctx: Context, live: dict | None, elapsed: float) -> None:
         if self._final and elapsed >= self._final[1]:
             self._final = None
         if live:
-            self._game_key = self._key(live)
+            self._game_key = game_key(live)
             self._final = None
         elif self._game_key is not None and not ctx.nfl_scoreboard_stale:
             for game in self._live.favorite_games(ctx):
-                if game.get("state") == "post" and self._key(game) == self._game_key:
+                if game.get("state") == "post" and game_key(game) == self._game_key:
                     self._final = game, elapsed + 30 * 60
                     self._game_key = None
                     break

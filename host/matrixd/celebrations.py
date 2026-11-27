@@ -7,6 +7,8 @@ from PIL import Image, ImageDraw
 from matrixd.render.canvas import new_canvas
 from matrixd.render.fonts import NORMAL, SMALL
 from matrixd.render.text import text, text_width
+from matrixd.screens.base import WHITE
+from matrixd.screens.nfl_live import game_key
 from matrixd.screens.nfl_next import EAGLES_GREEN, EAGLES_SILVER
 
 FPS = 30
@@ -15,6 +17,7 @@ TEAM = "PHI"
 _EAGLE_SECONDS = 1.0
 _MARQUEE_SPEED = 40  # pixels per second
 _MARQUEE = (("FLY ", EAGLES_SILVER), ("EAGLES ", EAGLES_GREEN), ("FLY", EAGLES_SILVER))
+_MARQUEE_WIDTH = text_width("".join(word for word, _ in _MARQUEE), NORMAL)
 _FLASH_SECONDS = 1.5
 KINDS = ("td", "fg", "safety", "opponent")
 _BY_POINTS = {2: "safety", 3: "fg", 6: "td", 7: "td", 8: "td"}
@@ -23,7 +26,7 @@ _BY_POINTS = {2: "safety", 3: "fg", 6: "td", 7: "td", 8: "td"}
 _EAGLE_COLORS = {
     "S": EAGLES_SILVER,
     "G": EAGLES_GREEN,
-    "W": (255, 255, 255),
+    "W": WHITE,
     "Y": (255, 200, 0),
 }
 _WINGS_UP = (
@@ -51,6 +54,11 @@ _WINGS_DOWN = (
 _WING_SECONDS = 0.15
 
 
+def frame_rate(fps: int, animating: bool) -> int:
+    """The frames per second to run at, given the configured `fps`."""
+    return max(fps, FPS) if animating else fps
+
+
 class ScoreWatch:
     """Compares the favorite's game from one frame to the next."""
 
@@ -68,7 +76,7 @@ class ScoreWatch:
         if game is None:
             self._last = None
             return None
-        key = game.get("id") or game.get("kickoff")
+        key = game_key(game)
         teams = {side: game.get(side) or {} for side in ("away", "home")}
         scores = {side: team.get("score") for side, team in teams.items()}
         last, self._last = self._last, (key, scores)
@@ -98,12 +106,15 @@ class Celebration:
     def __init__(self, kind: str, width: int, height: int):
         self.kind = kind
         self.size = (width, height)
-        self._marquee_width = text_width("".join(s for s, _ in _MARQUEE), NORMAL)
         self.seconds = (
-            _EAGLE_SECONDS + (width + self._marquee_width) / _MARQUEE_SPEED
+            _EAGLE_SECONDS + (width + _MARQUEE_WIDTH) / _MARQUEE_SPEED
             if kind == "td"
             else _FLASH_SECONDS
         )
+
+    def loop(self, elapsed: float) -> Image.Image:
+        """draw(), starting over each time it ends: for previews."""
+        return self.draw(elapsed % self.seconds)
 
     def draw(self, elapsed: float) -> Image.Image:
         canvas = new_canvas(*self.size)
@@ -136,7 +147,7 @@ class Celebration:
         top = (canvas.height - NORMAL.height) // 2
         for word, color in _MARQUEE:
             text(canvas, left, top, word, NORMAL, color)
-            left += len(word) * (NORMAL.width + 1)
+            left += text_width(word, NORMAL) + 1
 
     def _flash(self, canvas: Image.Image, elapsed: float) -> None:
         label = self.kind.upper()

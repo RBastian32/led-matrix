@@ -93,11 +93,11 @@ def show_window(
     fps: int,
     seconds: float | None,
     clock=time.monotonic,
-    animating: Callable[[], bool] | None = None,
+    animating: Callable[[], bool] = lambda: False,
 ) -> int:
     """Shows the frames until the window closes or `seconds` pass.
 
-    The frame rate rises to at least celebrations.FPS while animating() is true.
+    While animating() is true, the frame rate is the animation one.
     Returns 1 if a frame cannot be rendered or shown.
     """
     try:
@@ -138,8 +138,8 @@ def show_window(
             return
         label.image = photo  # Tk keeps no reference of its own.
         now = clock() - start  # after the time it took to render and show
-        rate = max(fps, celebrations.FPS) if animating and animating() else fps
-        due = max(due + 1 / rate, now)  # a late frame is not made up
+        period = 1 / celebrations.frame_rate(fps, animating())
+        due = max(due + period, now)  # a late frame is not made up
         wake = due if seconds is None else min(due, seconds)
         root.after(max(1, round((wake - now) * 1000)), tick)
 

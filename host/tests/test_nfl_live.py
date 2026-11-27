@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from matrixd.celebrations import Celebration
 from matrixd.render.fonts import TINY
 from matrixd.render.text import text, text_width
 from matrixd.scheduler import Rotation, build_entries
@@ -192,16 +193,19 @@ def test_rotation_starts_and_ends_live_mode_and_expires_final():
     assert frame(1852) == expected("clock", 1852, 1852)
 
 
-@pytest.mark.parametrize("td", [6, 7, 8])
-def test_score_celebration_replay(td):
-    from matrixd.celebrations import Celebration
-
-    provider = SimpleNamespace(stale=False)
+def _scoring_rotation(team="PHI"):
+    provider = SimpleNamespace(stale=False, game=GAME)
     provider.fetch = lambda: {"games": [provider.game]}
-    entries = build_entries(["clock"], {}, 24, print, nfl_team="PHI")
+    entries = build_entries(["clock"], {}, 24, print, nfl_team=team)
     rotation = Rotation(
         entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print
     )
+    return rotation, provider
+
+
+@pytest.mark.parametrize("td", [6, 7, 8])
+def test_score_celebration_replay(td):
+    rotation, provider = _scoring_rotation()
     live = NflLive("PHI")
     timeline = [
         (0, 0, 0, False, "first", None),
@@ -252,19 +256,7 @@ def test_score_celebration_replay(td):
     ],
 )
 def test_celebration_golden(kind, at, name, golden):
-    from matrixd.celebrations import Celebration
-
     golden(Celebration(kind, 32, 16).draw(at), f"celebration_{name}")
-
-
-def _scoring_rotation(team="PHI"):
-    provider = SimpleNamespace(stale=False, game=GAME)
-    provider.fetch = lambda: {"games": [provider.game]}
-    entries = build_entries(["clock"], {}, 24, print, nfl_team=team)
-    rotation = Rotation(
-        entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print
-    )
-    return rotation, provider
 
 
 def test_score_that_ends_the_game_is_celebrated():
