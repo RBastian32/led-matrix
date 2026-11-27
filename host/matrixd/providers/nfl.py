@@ -22,6 +22,14 @@ STANDINGS_URL = f"{_SITE}/v2/sports/football/nfl/standings?level=3"
 LIVE_POLL_S = 30  # the scoreboard while a game is on
 IDLE_POLL_S = 15 * 60
 
+_PLAY_LABELS = {
+    "OFFICIAL TIMEOUT": "OFF TO",
+    "PASS INCOMPLETION": "INC",
+    "PASS RECEPTION": "PASS",
+    "REC": "PASS",
+    "RUSH": "RUN",
+}
+
 
 def _dict(value) -> dict:
     return value if isinstance(value, dict) else {}
@@ -114,12 +122,9 @@ def _last_play(value) -> dict | None:
     for key in ("abbreviation", "text"):
         label = " ".join((_text(play_type.get(key)) or "").upper().split())
         if re.fullmatch(r"[A-Z0-9]+(?:[ -][A-Z0-9]+)*", label):
-            kind = {"RUSH": "RUN", "REC": "PASS", "PASS RECEPTION": "PASS"}.get(
-                label, label
-            )
             yards = play.get("statYardage")
             return {
-                "kind": kind,
+                "kind": _PLAY_LABELS.get(label, label),
                 "yards": _int(yards) if isinstance(yards, (int, str)) else None,
             }
     return None
@@ -132,8 +137,8 @@ def _game(event) -> dict | None:
     (5 and up is overtime), clock, detail (ESPN's short text, such as
     "Halftime"), week, channel, home and away (each: id, abbr, score, color, alt_color,
     record), possession ("home" or "away"), down_distance, red_zone,
-    home_timeouts, away_timeouts, yard_text, yard_line (0–100 from the
-    possessing team's own goal line), and last_play (kind, yards).
+    home_timeouts, away_timeouts, yard_text, yard_line (0 at the home goal line,
+    100 at the away goal line), and last_play (kind, yards).
     """
     event = _dict(event)
     competitions = _list(event.get("competitions"))

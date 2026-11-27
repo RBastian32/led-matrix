@@ -75,33 +75,49 @@ def _is_halftime(game):
     return "HALFTIME" in (game.get("detail") or "").upper()
 
 
-def _has_field_page(game):
-    return (
-        game.get("state") == "in"
-        and not _is_halftime(game)
-        and any(
-            game.get(key) is not None for key in ("yard_text", "yard_line", "last_play")
-        )
-    )
+def _play_label(play, width):
+    kind = play["kind"] if play else ""
+    if not kind or text_width(kind, TINY) > width:
+        return ""
+    if (yards := play.get("yards")) is not None:
+        for label in (f"{kind} {yards:+d}", f"{kind}{yards:+d}"):
+            if text_width(label, TINY) <= width:
+                return label
+    return kind
 
 
-def _draw_field_page(canvas, draw, game, inset):
-    if yard_text := game.get("yard_text"):
-        _draw_line(canvas, yard_text, 1, left=inset, right=inset)
-    if (yard_line := game.get("yard_line")) is not None and canvas.width >= 5:
+def _field_page(game, ctx):
+    if game.get("state") != "in" or _is_halftime(game):
+        return None
+    width = ctx.width - 2 * int(bool(game.get("red_zone")))
+    yard_text = game.get("yard_text") or ""
+    if text_width(yard_text, TINY) > width or 1 + TINY.height >= ctx.height:
+        yard_text = ""
+    play = ""
+    if 9 + TINY.height < ctx.height:
+        play = _play_label(game.get("last_play"), width)
+
+    position = None
+    yard_line = game.get("yard_line")
+    side = game.get("possession")
+    if yard_line is not None and side in SIDES and ctx.width >= 5 and ctx.height > 7:
+        # Draw the possessing team's own goal on the left for either side.
+        position = 100 - yard_line if side == "away" else yard_line
+    if yard_text or position is not None or play:
+        return yard_text, position, play
+    return None
+
+
+def _draw_field_page(canvas, draw, details):
+    yard_text, position, play = details
+    if yard_text:
+        text(canvas, canvas.width // 2, 1, yard_text, TINY, WHITE, "center")
+    if position is not None:
         start, end = 2, canvas.width - 3
         draw.line((start, 7, end, 7), fill=(0, 80, 0))
-        # ESPN measures from the possessing team's own goal (left).
-        draw.point((start + round((end - start) * yard_line / 100), 7), fill=WHITE)
-    if play := game.get("last_play"):
-        kind = play["kind"]
-        width = canvas.width - 2 * inset
-        if (yards := play.get("yards")) is not None:
-            for label in (f"{kind} {yards:+d}", f"{kind}{yards:+d}"):
-                if text_width(label, TINY) <= width:
-                    kind = label
-                    break
-        _draw_line(canvas, kind, 9, left=inset, right=inset)
+        draw.point((start + round((end - start) * position / 100), 7), fill=WHITE)
+    if play:
+        text(canvas, canvas.width // 2, 9, play, TINY, WHITE, "center")
 
 
 _IDENTITY = ("id", "kickoff")
@@ -197,13 +213,13 @@ class NflLive(Screen):
 
     def live_seconds(self, ctx: Context) -> float:
         game = self.live_game(ctx)
-        return max(20, 3 * self.page_seconds) if game and _has_field_page(game) else 20
+        return max(20, 3 * self.page_seconds) if game and _field_page(game, ctx) else 20
 
     def render_game(self, ctx: Context, game: dict) -> Image.Image:
         canvas = ctx.canvas()
         draw = ImageDraw.Draw(canvas)
         final = game.get("state") == "post"
-        field_page = _has_field_page(game)
+        field_page = _field_page(game, ctx)
         page = int((ctx.elapsed + 1e-6) / self.page_seconds) % (3 if field_page else 2)
         inset = int(bool(game.get("red_zone")))
         if final or page == 0:
@@ -232,7 +248,7 @@ class NflLive(Screen):
             if final and ctx.width >= 5 and ctx.height >= 11:
                 text(canvas, ctx.width - 4, 6, "F", TINY, WHITE)
         elif page == 2:
-            _draw_field_page(canvas, draw, game, inset)
+            _draw_field_page(canvas, draw, field_page)
         elif _is_halftime(game):
             if inset or text_width("HALFTIME", TINY) > ctx.width:
                 font = (

@@ -126,14 +126,20 @@ def test_live_three_digit_scores_fit_beside_timeouts_and_possession():
 
 
 @pytest.mark.parametrize(
-    ("yard", "marker", "red_zone", "shown"),
-    [(0, 2, False, "RUN +100"), (50, 16, True, "RUN+100"), (100, 29, True, "RUN+100")],
+    ("yard", "possession", "marker", "red_zone", "shown"),
+    [
+        (0, "home", 2, False, "RUN +100"),
+        (50, "home", 16, True, "RUN+100"),
+        (100, "home", 29, True, "RUN+100"),
+        (100, "away", 2, True, "RUN+100"),
+    ],
 )
-def test_live_field_details_fit_at_full_width(yard, marker, red_zone, shown):
+def test_live_field_details_fit_at_full_width(yard, possession, marker, red_zone, shown):
     ctx = Context(32, 16, NOW, 10)
     game = GAME | {
         "yard_text": "DAL 49",
         "yard_line": yard,
+        "possession": possession,
         "last_play": {"kind": "RUN", "yards": 100},
         "red_zone": red_zone,
     }
@@ -160,6 +166,11 @@ def test_live_field_details_fit_at_full_width(yard, marker, red_zone, shown):
         ({"last_play": {"kind": "SACK", "yards": None}}, [(9, "SACK")]),
         ({"last_play": {"kind": "PASS", "yards": -19}}, [(9, "PASS -19")]),
         ({"last_play": {"kind": "NO PLAY", "yards": 5}}, [(9, "NO PLAY")]),
+        ({"yard_text": "50", "yard_line": 50, "possession": None}, [(1, "50")]),
+        (
+            {"yard_text": "50", "last_play": {"kind": "UNKNOWN PLAY TYPE"}},
+            [(1, "50")],
+        ),
     ],
 )
 def test_live_field_page_omits_missing_details(details, expected_rows):
@@ -169,6 +180,22 @@ def test_live_field_page_omits_missing_details(details, expected_rows):
     for y, label in expected_rows:
         text(expected, 16, y, label, TINY, WHITE, "center")
     assert frame.tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"yard_line": 50, "possession": None},
+        {"last_play": {"kind": "UNKNOWN PLAY TYPE"}},
+        {"last_play": {"kind": "FG BLOCK"}, "red_zone": True},
+    ],
+)
+def test_live_rotation_skips_field_page_without_drawable_details(details):
+    game = GAME | details
+    ctx = Context(32, 16, NOW, 16, nfl_scoreboard={"games": [game]})
+    live = NflLive("PHI", page_seconds=8)
+    assert live.live_seconds(ctx) == 20
+    assert live.render(ctx).tobytes() == live.render(replace(ctx, elapsed=0)).tobytes()
 
 
 @pytest.mark.parametrize("changes", [{"detail": "Halftime"}, {"state": "post"}])

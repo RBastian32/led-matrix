@@ -1,7 +1,8 @@
 """The ESPN NFL providers (SPEC §5.4). No network.
 
-The nfl_*.json fixtures are trimmed real replies. The live scoreboard was
-recorded 2026-11-27 at 14:06:42 Central (DEN @ PIT); the others on 2026-11-26.
+The nfl_*.json fixtures are trimmed real replies. The live scoreboards were
+recorded 2026-11-27 at 14:06:42 and 14:12:20 Central (DEN @ PIT); the others
+on 2026-11-26.
 """
 
 import copy
@@ -163,26 +164,35 @@ def test_scoreboard_live_game(espn, providers):
     assert game["red_zone"] is False
 
 
-def test_captured_live_scoreboard_reaches_the_panel(espn, providers):
-    espn.data["nfl_scoreboard"] = fixture("nfl_live_scoreboard")
+@pytest.mark.parametrize(
+    ("capture", "possession", "yard_text", "yard_line", "marker", "kind", "yards", "label"),
+    [
+        ("nfl_live_scoreboard", "home", "DEN 46", 54, 17, "RUN", 4, "RUN +4"),
+        ("nfl_live_away_scoreboard", "away", "DEN 5", 95, 3, "INC", 0, "INC +0"),
+    ],
+)
+def test_captured_live_scoreboard_reaches_the_panel(
+    espn, providers, capture, possession, yard_text, yard_line, marker, kind, yards, label
+):
+    espn.data["nfl_scoreboard"] = fixture(capture)
     scoreboard = read(providers, "nfl_scoreboard")
     [game] = scoreboard["games"]
     assert (game["away"]["abbr"], game["home"]["abbr"]) == ("DEN", "PIT")
-    assert game["possession"] == "home"
+    assert game["possession"] == possession
     assert (game["away_timeouts"], game["home_timeouts"]) == (3, 3)
-    assert game["yard_text"] == "DEN 46"
-    assert game["yard_line"] == 54
-    assert game["last_play"] == {"kind": "RUN", "yards": 4}
+    assert game["yard_text"] == yard_text
+    assert game["yard_line"] == yard_line
+    assert game["last_play"] == {"kind": kind, "yards": yards}
     ctx = Context(32, 16, game["kickoff"], 10, nfl_scoreboard=scoreboard)
     frame = NflLive("PIT").render(ctx)
     expected = ctx.canvas()
-    text(expected, 16, 1, "DEN 46", TINY, WHITE, "center")
-    text(expected, 16, 9, "RUN +4", TINY, WHITE, "center")
+    text(expected, 16, 1, yard_text, TINY, WHITE, "center")
+    text(expected, 16, 9, label, TINY, WHITE, "center")
     assert frame.crop((0, 0, 32, 6)).tobytes() == expected.crop((0, 0, 32, 6)).tobytes()
     assert (
         frame.crop((0, 9, 32, 16)).tobytes() == expected.crop((0, 9, 32, 16)).tobytes()
     )
-    assert frame.getpixel((17, 7)) == WHITE
+    assert frame.getpixel((marker, 7)) == WHITE
 
 
 @pytest.mark.parametrize(
