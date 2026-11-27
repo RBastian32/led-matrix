@@ -106,8 +106,8 @@ def test_vitals_golden(golden, name, page, values):
 
 def test_vitals_page_count_and_cycle():
     screen = Vitals()
-    assert screen.pages(context()) == 2
-    assert screen.pages(context(gpu=NO_GPU_READING)) == 1
+    assert len(screen.pages(context())) == 2
+    assert len(screen.pages(context(gpu=NO_GPU_READING))) == 1
     assert vitals(2).tobytes() == vitals(0).tobytes()
     assert vitals(1).tobytes() != vitals(0).tobytes()
     no_gpu = {"gpu": NO_GPU_READING}

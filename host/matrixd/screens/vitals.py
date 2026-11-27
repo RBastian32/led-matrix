@@ -22,11 +22,8 @@ class Vitals(Screen):
     def __init__(self, page_seconds: float = PAGE_SECONDS):
         self.page_seconds = page_seconds
 
-    def pages(self, ctx: Context) -> int:
-        return len(self._pages(ctx))
-
     def render(self, ctx: Context) -> Image.Image:
-        pages = self._pages(ctx)
+        pages = self.pages(ctx)
         # The margin absorbs float error in a time summed from frame periods.
         page = pages[int((ctx.elapsed + 1e-6) // self.page_seconds) % len(pages)]
         canvas = ctx.canvas()
@@ -34,16 +31,16 @@ class Vitals(Screen):
             _row(canvas, y, label, value)
         return canvas
 
-    def _pages(self, ctx: Context):
+    def pages(self, ctx: Context) -> list:
         """Pages of (label, value) rows; a value is 0-100, or None if unknown."""
-        system = {} if ctx.system_stale else ctx.system
+        system = ctx.fresh_system
         cpu = ("CPU", system.get("cpu_percent"))
         used = ratio(system.get("ram_used"), system.get("ram_total"))
         ram = ("RAM", None if used is None else used * 100)
         # An unknown status is a GPU that has not been read, not a missing one.
         if ctx.gpu.get("status") == NO_GPU:
             return [(cpu, ram)]
-        gpu = {} if ctx.gpu_stale else ctx.gpu
+        gpu = ctx.fresh_gpu
         return [
             (cpu, ("GPU", gpu.get("util_percent"))),
             (ram, ("TMP", gpu.get("temp_c"))),
@@ -54,9 +51,8 @@ def _row(canvas: Image.Image, y: int, label: str, value: float | None) -> None:
     text(canvas, 0, y, label, TINY, WHITE)
     number, frac = "--", None
     if value is not None and math.isfinite(value):
-        shown = math.floor(value + 0.5)
-        number = str(min(shown, 99))
-        frac = 1 if shown > 99 else value / 100
+        number = str(min(math.floor(value + 0.5), 99))
+        frac = value / 100  # hbar clips, and fills the bar from 99 up
     width = canvas.width - _BAR_X - _NUMBER_WIDTH - 1
     hbar(canvas, _BAR_X, y, width, TINY.height, frac, RAMP)
     text(canvas, canvas.width - 1, y, number, TINY, WHITE, "right")

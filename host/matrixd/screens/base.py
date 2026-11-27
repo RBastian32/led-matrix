@@ -35,6 +35,21 @@ class Context:
     gpu_stale: bool = False
     ollama: dict = field(default_factory=dict)
 
+    @property
+    def fresh_system(self) -> dict:
+        """system, or nothing if it is stale."""
+        return {} if self.system_stale else self.system
+
+    @property
+    def fresh_gpu(self) -> dict:
+        """The GPU readings, or nothing if they are stale."""
+        return {} if self.gpu_stale else self.gpu
+
+    @property
+    def models(self) -> list[dict]:
+        """The models Ollama has loaded."""
+        return self.ollama.get("models", [])
+
     def canvas(self) -> Image.Image:
         return new_canvas(self.width, self.height)
 

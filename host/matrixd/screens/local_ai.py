@@ -26,14 +26,14 @@ class LocalAi(Screen):
         self.vram_total_gb = vram_total_gb
 
     def is_relevant(self, ctx: Context) -> bool:
-        return bool(ctx.ollama.get("models"))
+        return bool(ctx.models)
 
     def vram_fraction(self, ctx: Context) -> float | None:
         """NVML's used/total with a GPU, else what Ollama says its models take."""
         if ctx.gpu.get("status") != NO_GPU:
-            gpu = {} if ctx.gpu_stale else ctx.gpu
+            gpu = ctx.fresh_gpu
             return ratio(gpu.get("vram_used"), gpu.get("vram_total"))
-        sizes = [m.get("size_vram") for m in ctx.ollama.get("models", [])]
+        sizes = [m.get("size_vram") for m in ctx.models]
         known = [size for size in sizes if size is not None]
         used = sum(known) if known else None
         return ratio(used, self.vram_total_gb * 1024**3)
@@ -41,16 +41,11 @@ class LocalAi(Screen):
     def render(self, ctx: Context) -> Image.Image:
         canvas = ctx.canvas()
         icon(canvas, 0, 0, "brain", _BRAIN)
-        largest = max(
-            ctx.ollama.get("models", []),
-            key=lambda m: m.get("size") or 0,
-            default={},
-        )
+        largest = max(ctx.models, key=lambda m: m.get("size") or 0, default={})
         name = str(largest.get("name") or "?")
-        width = ctx.width - _NAME_X
-        ScrollText(name, NORMAL, WHITE, _NAME_X, 0, width).draw(canvas, ctx.elapsed)
+        marquee = ScrollText(name, NORMAL, WHITE, _NAME_X, 0, ctx.width - _NAME_X)
+        marquee.draw(canvas, ctx.elapsed)
         text(canvas, 0, _VRAM_Y, "VRAM", TINY, WHITE)
-        width = ctx.width - _BAR_X
         frac = self.vram_fraction(ctx)
-        hbar(canvas, _BAR_X, _VRAM_Y, width, TINY.height, frac, RAMP)
+        hbar(canvas, _BAR_X, _VRAM_Y, ctx.width - _BAR_X, TINY.height, frac, RAMP)
         return canvas
