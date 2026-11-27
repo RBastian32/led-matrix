@@ -9,8 +9,11 @@ from matrixd.render.text import text, text_width
 from matrixd.scheduler import Rotation, build_entries
 from matrixd.screens.base import Context
 from matrixd.screens.nfl_live import NflLive, NflSlate
+from matrixd.screens.nfl_next import team_color
 
 NOW = datetime(2026, 11, 27, 20, tzinfo=UTC)
+GREEN = (0, 200, 40)  # config.example.toml's favorite colour
+OURS = team_color({"abbr": "PHI"})  # with no colour from ESPN or config
 GAME = {
     "id": "eagles",
     "kickoff": NOW,
@@ -37,7 +40,8 @@ GAME = {
 )
 def test_live_golden(name, elapsed, changes, golden):
     ctx = Context(32, 16, NOW, elapsed)
-    golden(NflLive("PHI").render_game(ctx, GAME | changes), f"nfl_live_{name}")
+    screen = NflLive("PHI", color=GREEN)
+    golden(screen.render_game(ctx, GAME | changes), f"nfl_live_{name}")
 
 
 @pytest.mark.parametrize(
@@ -238,7 +242,8 @@ def test_score_celebration_replay(td):
             start = starts.get(kind, at) if at == 22 else at
             starts[kind] = start
             assert (
-                frame.tobytes() == Celebration(kind, 32, 16).draw(at - start).tobytes()
+                frame.tobytes()
+                == Celebration(kind, 32, 16, OURS).draw(at - start).tobytes()
             )
         elif not stale:
             assert (
@@ -258,15 +263,17 @@ def test_score_celebration_replay(td):
     ],
 )
 def test_celebration_golden(kind, at, name, golden):
-    golden(Celebration(kind, 32, 16).draw(at), f"celebration_{name}")
+    golden(Celebration(kind, 32, 16, GREEN).draw(at), f"celebration_{name}")
 
 
-def test_another_favorite_gets_no_celebration():
-    rotation, provider = _scoring_rotation("DAL")
+def test_another_favorite_gets_celebrations_in_its_colour():
+    rotation, provider = _scoring_rotation("dal")
     rotation.render(0)
-    provider.game = GAME | {"home": {"abbr": "DAL", "score": 23}}
-    rotation.render(1)
-    assert not rotation.celebrating
+    colour = (10, 90, 200)
+    provider.game = GAME | {"home": {"abbr": "DAL", "score": 20, "color": colour}}
+    frame = rotation.render(1)
+    assert rotation.celebrating
+    assert frame.tobytes() == Celebration("fg", 32, 16, colour).draw(0).tobytes()
 
 
 def _scored(away, home, **changes):
@@ -358,7 +365,7 @@ def test_score_that_ends_the_game_is_celebrated(live_id, final_id):
     provider.game = _scored(24, 17, id=final_id, state="post")
     frame = rotation.render(1)
     assert rotation.celebrating
-    assert frame.tobytes() == Celebration("fg", 32, 16).draw(0).tobytes()
+    assert frame.tobytes() == Celebration("fg", 32, 16, OURS).draw(0).tobytes()
     frame = rotation.render(1 + Celebration("fg", 32, 16).seconds)
     final = NflLive("PHI").render_game(Context(32, 16, NOW), provider.game)
     assert frame.tobytes() == final.tobytes()
@@ -377,7 +384,7 @@ def test_both_teams_scoring_between_reads_celebrates_both():
     ]:
         frame = rotation.render(at)
         assert rotation.celebrating
-        assert frame.tobytes() == Celebration(kind, 32, 16).draw(since).tobytes()
+        assert frame.tobytes() == Celebration(kind, 32, 16, OURS).draw(since).tobytes()
     rotation.render(1 + 2 * seconds)
     assert not rotation.celebrating
 
@@ -406,7 +413,7 @@ def test_no_flashing_in_quiet_hours(now, quiet, score, kind):
     frames = [rotation.render(1 + step / 4).tobytes() for step in range(5)]
     assert rotation.celebrating
     assert (len(set(frames)) == 1) == quiet
-    assert frames[0] == Celebration(kind, 32, 16).draw(0).tobytes()
+    assert frames[0] == Celebration(kind, 32, 16, OURS).draw(0).tobytes()
 
 
 @pytest.mark.parametrize(("configured", "animating"), [(10, 30), (30, 30), (60, 30)])
@@ -424,7 +431,7 @@ def test_a_winning_score_after_the_final_is_celebrated_and_shown():
     assert not rotation.celebrating
     provider.game = _scored(24, 21, state="post")
     frame = rotation.render(2)
-    assert frame.tobytes() == Celebration("fg", 32, 16).draw(0).tobytes()
+    assert frame.tobytes() == Celebration("fg", 32, 16, OURS).draw(0).tobytes()
     final = NflLive("PHI").render_game(Context(32, 16, NOW), provider.game).tobytes()
     after = 2 + Celebration("fg", 32, 16).seconds
     assert rotation.render(after).tobytes() == final
@@ -498,3 +505,23 @@ def test_the_final_of_another_matchup_is_not_taken():
     frame = rotation.render(11)
     expected = NflLive("PHI").render_game(Context(32, 16, NOW), final)
     assert frame.tobytes() == expected.tobytes()
+
+
+def test_slate_shows_halftime():
+    game = GAME | {"period": 2, "clock": "0:00", "detail": "Halftime"}
+    ctx = Context(32, 16, NOW, nfl_scoreboard={"games": [game]})
+    [(row, _)] = NflSlate()._rows(ctx)
+    assert row == "PHI 21-17 DAL HALF"
+
+
+def test_slate_draws_the_favorite_in_its_colour():
+    ctx = Context(32, 16, NOW, nfl_scoreboard={"games": [GAME]})
+    screen = NflSlate("DAL", GREEN)
+    row = "PHI 21-17 DAL Q3 7:42"
+    for step in (0, 5, 11):
+        expected = ctx.canvas()
+        for column, char in enumerate(row[step : step + 8]):
+            colour = GREEN if 10 <= step + column < 13 else (255, 255, 255)
+            text(expected, column * 4, 1, char, TINY, colour)
+        actual = screen.render(replace(ctx, elapsed=step * 0.5))
+        assert actual.tobytes() == expected.tobytes()

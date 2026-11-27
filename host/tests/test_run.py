@@ -503,3 +503,23 @@ def test_quiet_hours_reach_the_rotation(table, hours, tmp_path, providers, now):
 def test_bad_quiet_hours_are_rejected(table, tmp_path):
     with pytest.raises(ValueError, match="quiet_hours"):
         load_settings(write_config(tmp_path, top=table))
+
+
+@pytest.mark.parametrize(
+    ("table", "colour"),
+    [
+        ("", None),
+        ('color = "00C828"', (0, 200, 40)),
+        ('color = "#00c828"', (0, 200, 40)),
+    ],
+)
+def test_the_favorite_colour_comes_from_the_config(table, colour, tmp_path):
+    path = write_config(tmp_path, top=f"[favorites]\n{table}")
+    assert load_settings(path)["nfl_color"] == colour
+
+
+@pytest.mark.parametrize("value", ['"green"', '"00C82"', "5"])
+def test_a_bad_favorite_colour_is_rejected(value, tmp_path):
+    path = write_config(tmp_path, top=f"favorites = {{ color = {value} }}")
+    with pytest.raises(ValueError, match="color"):
+        load_settings(path)

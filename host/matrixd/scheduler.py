@@ -12,8 +12,8 @@ from datetime import datetime, time
 
 from PIL import Image
 
-from matrixd import celebrations
 from matrixd.celebrations import Celebration, ScoreWatch
+from matrixd.providers.nfl import team_abbr
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
 from matrixd.screens.local_ai import LocalAi
@@ -26,7 +26,7 @@ from matrixd.screens.nfl_live import (
     same_game,
 )
 from matrixd.screens.nfl_next import PAGE_SECONDS as NFL_PAGE_SECONDS
-from matrixd.screens.nfl_next import NflNext
+from matrixd.screens.nfl_next import NflNext, favorite_color
 from matrixd.screens.vitals import PAGE_SECONDS, Vitals
 
 DEFAULT_SCREENS = ("clock", "vitals", "local_ai", "nfl_next", "nfl_slate")
@@ -57,22 +57,23 @@ def build_entries(
     log: Callable[[str], None],
     *,
     nfl_team: str = "",
+    nfl_color: tuple[int, int, int] | None = None,
 ) -> list[Entry]:
     """The entries for `names`, in order; a name with no screen is left out."""
     durations = DEFAULT_DURATIONS | durations
     vitals = Vitals(durations["vitals_page"])
-    team = nfl_team.upper()
-    nfl_next = NflNext(team, durations["nfl_next_page"])
-    slate = NflSlate()
-    live = NflLive(team, durations["nfl_live_page"])
+    team = team_abbr(nfl_team)
+    nfl_next = NflNext(team, durations["nfl_next_page"], nfl_color)
+    slate = NflSlate(team, nfl_color)
+    live = NflLive(team, durations["nfl_live_page"], nfl_color)
     built = {
         entry.name: entry
         for entry in (
             Entry(
                 "clock",
-                Clock(team),
+                Clock(team, nfl_color),
                 lambda ctx: durations["clock"],
-                optional=("nfl_schedule",) if team == "PHI" else (),
+                optional=("nfl_schedule",) if team else (),
             ),
             Entry(
                 "nfl_next",
@@ -148,11 +149,8 @@ class Rotation:
         self._in_live_rotation = False
         self._game: dict | None = None  # identity() of the live game
         self._final: tuple[dict, float] | None = None
-        self._scores = (
-            ScoreWatch(self._live.team)
-            if self._live and self._live.team == celebrations.TEAM
-            else None
-        )
+        self._scores = ScoreWatch(self._live.team) if self._live else None
+        self._color = None  # the favorite's, in the game last watched
         self._celebration: tuple[Celebration, float] | None = None  # and its start
         self._waiting: list[str] = []  # kinds to play after it
         # Only the providers that a screen reads are polled.
@@ -221,6 +219,8 @@ class Rotation:
             self._waiting += self._scores.update(
                 None if ctx.nfl_scoreboard_stale else game
             )
+            if game or not self._color:
+                self._color = favorite_color(self._live.team, self._live.color, game)
         if self._celebration:
             celebration, start = self._celebration
             # The margin absorbs float error in summed frame periods.
@@ -229,7 +229,8 @@ class Rotation:
         if not self._celebration:
             if not self._waiting:
                 return None
-            self._celebration = Celebration(self._waiting.pop(0), *self.size), elapsed
+            kind = self._waiting.pop(0)
+            self._celebration = Celebration(kind, *self.size, self._color), elapsed
         celebration, start = self._celebration
         # Then a fresh turn; after a walk-off, of the final score.
         self._index = self._live_index if self._final else 0

@@ -115,9 +115,10 @@ def _score(team):
 
 
 class NflLive(Screen):
-    def __init__(self, team: str, page_seconds: float = PAGE_SECONDS):
+    def __init__(self, team: str, page_seconds: float = PAGE_SECONDS, color=None):
         self.team = team
         self.page_seconds = page_seconds
+        self.color = color
 
     def favorite_games(self, ctx: Context):
         if ctx.nfl_scoreboard_stale:
@@ -153,7 +154,7 @@ class NflLive(Screen):
                     canvas,
                     label,
                     y,
-                    team_color(team),
+                    team_color(team, self.team, self.color),
                     left=1 if final else 4,
                     right=4 if final else 1,
                 )
@@ -183,7 +184,12 @@ class NflLive(Screen):
 
 
 class NflSlate(Screen):
+    def __init__(self, team: str = "", color=None):
+        self.team = team
+        self.color = color
+
     def _rows(self, ctx: Context):
+        """(row, [(first column, end column, colour)] of the favorite) per game."""
         if ctx.nfl_scoreboard_stale:
             return []
         now = ctx.now.timestamp()
@@ -200,15 +206,28 @@ class NflSlate(Screen):
             away, home = game["away"], game["home"]
             if game["state"] == "pre":
                 local = game["kickoff"].astimezone(ctx.now.tzinfo)
-                rows.append(
-                    f"{away['abbr']} @ {home['abbr']} {local.hour % 12 or 12}:{local.minute:02}"
-                )
+                before = f"{away['abbr']} @ "
+                after = f" {local.hour % 12 or 12}:{local.minute:02}"
             else:
-                status = "F" if game["state"] == "post" else _clock(game)
-                rows.append(
-                    f"{away['abbr']} {_score(away)}-{_score(home)} {home['abbr']} {status}".rstrip()
-                )
+                if game["state"] == "post":
+                    status = "F"
+                elif "HALFTIME" in (game.get("detail") or "").upper():
+                    status = "HALF"
+                else:
+                    status = _clock(game)
+                before = f"{away['abbr']} {_score(away)}-{_score(home)} "
+                after = f" {status}".rstrip()
+            row = f"{before}{home['abbr']}{after}"
+            marked = [
+                (start, start + len(side["abbr"]), self._color(side))
+                for side, start in ((away, 0), (home, len(before)))
+                if self.team and side["abbr"] == self.team
+            ]
+            rows.append((row, marked))
         return rows
+
+    def _color(self, side: dict):
+        return team_color(side, self.team, self.color)
 
     def _pages(self, ctx):
         rows = self._rows(ctx)
@@ -217,7 +236,7 @@ class NflSlate(Screen):
             return
         for i in range(max(1, len(rows) - 1) if rows else 0):
             pair = rows[i : i + 2]
-            steps = max(0, max(map(len, pair)) - capacity)
+            steps = max(0, max(len(row) for row, _ in pair) - capacity)
             yield pair, capacity, steps
 
     def is_relevant(self, ctx: Context) -> bool:
@@ -234,10 +253,16 @@ class NflSlate(Screen):
         step = int((ctx.elapsed + 1e-6) / _SLATE_STEP_SECONDS)
         for rows, capacity, steps in self._pages(ctx):
             if step < steps + _SLATE_PAUSE_STEPS:
-                for row, y in zip(rows, (1, 9)):
+                for (row, marked), y in zip(rows, (1, 9)):
                     if y + TINY.height <= ctx.height:
                         offset = min(step, max(0, len(row) - capacity))
-                        text(canvas, 0, y, row[offset : offset + capacity], TINY, WHITE)
+                        end = offset + capacity
+                        text(canvas, 0, y, row[offset:end], TINY, WHITE)
+                        for first, stop, color in marked:
+                            first, stop = max(first, offset), min(stop, end)
+                            if first < stop:
+                                x = (first - offset) * (TINY.width + 1)
+                                text(canvas, x, y, row[first:stop], TINY, color)
                 break
             step -= steps + _SLATE_PAUSE_STEPS
         return canvas

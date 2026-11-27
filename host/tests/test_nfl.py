@@ -6,7 +6,9 @@ game was live then, so the live states are derived from them here.
 
 import copy
 import io
+import itertools
 import json
+import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -22,13 +24,13 @@ from matrixd.providers.nfl import (
     nfl_providers,
 )
 from matrixd.render.color import ensure_visible
-from matrixd.render.fonts import TINY
-from matrixd.render.text import text_width
-from matrixd.scheduler import Entry, Rotation
+from matrixd.render.fonts import NORMAL, TINY
+from matrixd.render.text import text, text_width
+from matrixd.scheduler import Entry, Rotation, build_entries
 from matrixd.screens import nfl_next
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
-from matrixd.screens.nfl_next import NflNext
+from matrixd.screens.nfl_next import NflNext, team_color
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 NAMES = ("nfl_scoreboard", "nfl_schedule", "nfl_standings")
@@ -567,6 +569,7 @@ def test_favorite_is_not_case_sensitive(clock, espn):
 
 EASTERN = timezone(timedelta(hours=-5))
 START = datetime(2026, 11, 27, 21, 5, tzinfo=EASTERN)
+GREEN = (0, 200, 40)  # config.example.toml's favorite colour
 
 
 @pytest.fixture
@@ -582,14 +585,15 @@ def context(providers):
     [
         (0, "countdown"),
         (4, "kickoff"),
-        (8, "last"),
-        (12, "east_top"),
-        (14, "east_middle"),
-        (16, "east_bottom"),
+        (8, "records"),
+        (12, "last"),
+        (16, "east_top"),
+        (19.7, "east_middle"),
+        (22, "east_bottom"),
     ],
 )
 def test_pages(context, elapsed, name, golden):
-    frame = NflNext("PHI").render(replace(context, elapsed=elapsed))
+    frame = NflNext("PHI", color=GREEN).render(replace(context, elapsed=elapsed))
     assert frame.getbbox() is not None
     golden(frame, f"nfl_{name}")
 
@@ -597,34 +601,44 @@ def test_pages(context, elapsed, name, golden):
 def test_bye_and_missing_data(context, golden):
     schedule = context.nfl_schedule | {"next": None, "bye_week": 10}
     bye = replace(context, nfl_schedule=schedule)
-    screen = NflNext("PHI", page_seconds=2)
-    assert screen.seconds(bye) == 8
+    screen = NflNext("PHI", page_seconds=2, color=GREEN)
+    # The last result, then the standings: two holds and 18 steps of 1 px.
+    standings = 2 + 17 * 0.2 + 2
+    assert screen.seconds(bye) == pytest.approx(2 + standings)
     golden(screen.render(bye), "nfl_bye")
     assert not screen.is_relevant(
         replace(bye, nfl_schedule_stale=True, nfl_standings_stale=True)
     )
-    assert screen.seconds(replace(context, nfl_schedule_stale=True)) == 6
-    assert screen.seconds(replace(context, nfl_standings_stale=True)) == 4
-    assert screen.seconds(context) == 12
+    assert screen.seconds(replace(context, nfl_schedule_stale=True)) == (
+        pytest.approx(standings)
+    )
+    # Countdown, kickoff and the last result: ARI's record is in the standings only.
+    assert screen.seconds(replace(context, nfl_standings_stale=True)) == 6
+    assert screen.seconds(context) == pytest.approx(8 + standings)
 
 
 def test_game_day_is_local_and_continues_after_final(context, golden):
     kickoff = context.nfl_schedule["next"]["kickoff"].astimezone(EASTERN)
     morning = replace(context, now=kickoff.replace(hour=0, minute=0, second=30))
-    golden(Clock("PHI").render(morning), "clock_eagles_game_day")
-    golden(NflNext("PHI").render(morning), "nfl_game_day")
+    golden(Clock("PHI", GREEN).render(morning), "clock_eagles_game_day")
+    golden(NflNext("PHI", color=GREEN).render(morning), "nfl_game_day")
     final = replace(morning, nfl_schedule={"last": context.nfl_schedule["next"]})
     assert (
-        Clock("PHI").render(final).tobytes() == Clock("PHI").render(morning).tobytes()
+        Clock("PHI", GREEN).render(final).tobytes()
+        == Clock("PHI", GREEN).render(morning).tobytes()
     )
     previous = replace(morning, now=morning.now - timedelta(hours=1))
-    assert Clock("PHI").render(previous).tobytes() == Clock().render(previous).tobytes()
+    assert (
+        Clock("PHI", GREEN).render(previous).tobytes()
+        == Clock().render(previous).tobytes()
+    )
     late = kickoff.replace(hour=20, minute=30).astimezone(UTC)
     schedule = {"next": {"kickoff": late}}
     assert late.date() != morning.now.date()
     offline = replace(morning, nfl_schedule=schedule, nfl_schedule_stale=True)
     assert (
-        Clock("PHI").render(offline).tobytes() == Clock("PHI").render(morning).tobytes()
+        Clock("PHI", GREEN).render(offline).tobytes()
+        == Clock("PHI", GREEN).render(morning).tobytes()
     )
 
 
@@ -648,43 +662,104 @@ def test_long_pages_fit(context, monkeypatch, golden):
 
     def check_text(canvas, x, y, label, font, color, align):
         assert text_width(label, font) <= canvas.width
-        assert 0 <= y <= canvas.height - font.height
-        if rendered:
-            previous_y, _, previous_font = rendered[-1]
-            assert y > previous_y + previous_font.height
-        rendered.append((y, label, font))
+        rendered.append((x, y, label, font, align))
         draw(canvas, x, y, label, font, color, align)
 
     monkeypatch.setattr(nfl_next, "text", check_text)
-    screen = NflNext("PHI")
+    screen = NflNext("PHI", color=GREEN)
 
-    def check_frame(elapsed, labels, now=None, *, standings=False):
+    def check_frame(elapsed, labels, now=None):
         rendered.clear()
         frame = screen.render(replace(context, elapsed=elapsed, now=now or context.now))
-        assert [label for _, label, _ in rendered] == labels
-        if standings:
-            assert all(font is TINY for _, _, font in rendered)
+        assert [label for _, _, label, _, _ in rendered] == labels
         return frame
+
+    def check_rows(elapsed, rows, ys=(1, 10)):
+        check_frame(elapsed, [part for row in rows for part in row])
+        for (abbr, record), y, left, right in zip(
+            rows, ys, rendered[::2], rendered[1::2], strict=False
+        ):
+            assert left == (0, y, abbr, TINY, "left")
+            assert right == (31, y, record, TINY, "right")
+            assert 32 - text_width(record, TINY) - text_width(abbr, TINY) >= 2
 
     check_frame(0, ["@ WSH", "12D23H"], kickoff - timedelta(days=12, hours=23))
     check_frame(0, ["@ WSH", "23H59M"], kickoff - timedelta(hours=23, minutes=59))
-    golden(check_frame(4, ["SUN10:15", "11-5-1 V"]), "nfl_long_records")
-    golden(check_frame(6, ["SUN10:15", "V 10-6-1"]), "nfl_long_records_opponent")
-    check_frame(8, ["W 38-35", "11-5-1"])
+    golden(check_frame(4, ["SUN", "10:15"]), "nfl_long_kickoff")
+    check_rows(8, [("PHI", "11-5"), ("WSH", "10-6")])
+    golden(screen.render(replace(context, elapsed=8)), "nfl_long_records")
+    check_frame(12, ["W 38-35", "11-5-1"])
 
     expected = {
-        "NYG": "NYG 10-6",
-        "WSH": "WSH 10-5",
-        "DAL": "DAL 10-7",
-        "PHI": "PHI 14-3",
+        "NYG": ("NYG", "10-6"),
+        "WSH": ("WSH", "10-5"),
+        "DAL": ("DAL", "10-7"),
+        "PHI": ("PHI", "14-3"),
     }
     rows = [expected[team["abbr"]] for team in teams]
-    for i in range(3):
-        check_frame(12 + i * 2, rows[i : i + 2], standings=True)
+    check_rows(16, rows[:2])
+    check_rows(16 + 2 + 17 * 0.2 + 1, rows[2:])
 
-    game["away"]["record"] = "14-3"
-    game["home"]["record"] = "3-8"
-    check_frame(4, ["SUN10:15", "14-3v3-8"])
-    game["home"]["record"] = "13-4"
-    check_frame(4, ["SUN10:15", "14-3 V"])
-    check_frame(6, ["SUN10:15", "V 13-4"])
+    # A tie record that fits with 2 px to spare keeps its ties.
+    teams[0]["record"] = "9-6-1"
+    check_rows(16, [(teams[0]["abbr"], "9-6-1"), rows[1]])
+
+
+def test_countdown_uses_the_panel_width(context):
+    kickoff = context.nfl_schedule["next"]["kickoff"]
+    now = (kickoff - timedelta(days=12, hours=23)).astimezone(EASTERN)
+    wide = replace(context, width=64, now=now)
+    expected = wide.canvas()
+    opponent = context.nfl_schedule["next"]["home"]
+    text(expected, 32, 1, "@ ARI", NORMAL, team_color(opponent), "center")
+    text(expected, 32, 10, "IN 12D23H", TINY, (255, 255, 255), "center")
+    assert NflNext("PHI").render(wide).tobytes() == expected.tobytes()
+
+
+def test_standings_scroll_up_one_pixel_at_a_time(context):
+    screen = NflNext("PHI")
+    ctx = replace(context, nfl_schedule_stale=True)
+    # 2 s still, 18 px at 0.2 s each (the last one held for 2 s).
+    times = [0, *(2 + step * 0.2 for step in range(18))]
+    frames = [screen.render(replace(ctx, elapsed=at)) for at in times]
+    for before, after in itertools.pairwise(frames):
+        assert after.crop((0, 0, 32, 15)).tobytes() == (
+            before.crop((0, 1, 32, 16)).tobytes()
+        )
+    last = screen.render(replace(ctx, elapsed=screen.seconds(ctx) - 0.1))
+    assert last.tobytes() == frames[-1].tobytes()
+
+
+@pytest.mark.parametrize("team", ["DAL", "dal"])
+def test_another_favorite_gets_game_day_colours(context, team):
+    kickoff = context.nfl_schedule["next"]["kickoff"].astimezone(EASTERN)
+    colour = (10, 90, 200)
+    game = {"kickoff": kickoff, "home": {"abbr": "DAL", "color": colour}}
+    ctx = replace(context, now=kickoff, nfl_schedule={"next": game})
+    entries = build_entries(["clock"], {}, 24, print, nfl_team=team)
+    colours = {c for _, c in entries[0].screen.render(ctx).getcolors()}
+    assert colour in colours
+    assert (0, 255, 255) not in colours  # the everyday accent
+    override = build_entries(["clock"], {}, 24, print, nfl_team=team, nfl_color=GREEN)[
+        0
+    ].screen.render(ctx)
+    colours = {c for _, c in override.getcolors()}
+    assert GREEN in colours
+    assert colour not in colours
+
+
+@pytest.mark.parametrize("team", ["", "OWNER_FILL_ME"])
+def test_an_unset_team_gets_no_live_screen(team):
+    entries = build_entries(["clock"], {}, 24, print, nfl_team=team)
+    assert [entry.name for entry in entries] == ["clock"]
+    assert not entries[0].optional
+    assert not entries[0].live_rotation
+
+
+def test_no_team_is_hard_coded():
+    package = Path(nfl_next.__file__).resolve().parents[1]
+    for path in package.rglob("*.py"):
+        source = path.read_text()
+        # The fallback colour table is the one place a team is named.
+        source = re.sub(r"_TEAM_COLORS = \{.*?\n\}\n", "", source, flags=re.DOTALL)
+        assert not re.search(r"\bPHI\b|EAGLES_", source), path

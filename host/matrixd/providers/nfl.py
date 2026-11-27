@@ -326,13 +326,18 @@ def _place(stats: dict, abbr: str) -> tuple:
     )
 
 
+def team_abbr(team) -> str:
+    """`team` as ESPN abbreviates it, or "" if it is unset or a placeholder."""
+    valid = isinstance(team, str) and re.fullmatch("[A-Za-z]{2,4}", team)
+    return team.upper() if valid else ""
+
+
 def nfl_providers(team, **kwargs) -> dict:
     """The three providers by name, for the favorite team's ESPN abbreviation.
 
     With none set, only the scoreboard reads anything. kwargs go to each one.
     """
-    valid = isinstance(team, str) and re.fullmatch("[A-Za-z]{2,4}", team)
-    team = team.upper() if valid else ""
+    team = team_abbr(team)
     colors = {}
     return {
         "nfl_scoreboard": ScoreboardProvider(colors, **kwargs),

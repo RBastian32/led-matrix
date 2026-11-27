@@ -2,6 +2,7 @@
 
 import argparse
 import math
+import re
 import sys
 import time
 import tomllib
@@ -16,13 +17,14 @@ from matrixd.animations import ANIMATIONS, Demo
 from matrixd.celebrations import Celebration
 from matrixd.patterns import PATTERNS
 from matrixd.providers.gpu import GpuProvider
-from matrixd.providers.nfl import nfl_providers
+from matrixd.providers.nfl import nfl_providers, team_abbr
 from matrixd.providers.ollama import DEFAULT_BASE_URL, OllamaProvider
 from matrixd.providers.system import SystemProvider
 from matrixd.render.canvas import new_canvas, pixels
 from matrixd.render.scroll import message_marquee
 from matrixd.scheduler import DEFAULT_SCREENS, Rotation, build_entries
 from matrixd.screens.local_ai import DEFAULT_VRAM_TOTAL_GB
+from matrixd.screens.nfl_next import favorite_color
 from matrixd.showcase import Showcase
 from matrixd.sim import largest_scale, show_window, write_pngs
 from matrixd.transport import Transport, is_matrix, open_serial, usb_product
@@ -174,6 +176,15 @@ def _quiet_hours(table) -> tuple[day_time, day_time] | None:
     return start, end
 
 
+def _rgb(value) -> tuple[int, int, int] | None:
+    """(r, g, b) from "RRGGBB" or "#RRGGBB", as given; None without a value."""
+    if value is None:
+        return None
+    if not (isinstance(value, str) and re.fullmatch("#?[0-9a-fA-F]{6}", value)):
+        raise ValueError(f"not an RRGGBB colour: {value!r}")
+    return tuple(bytes.fromhex(value.removeprefix("#")))
+
+
 def load_settings(path: str | Path) -> dict:
     """What run and sim need besides load_config; ValueError if unusable.
 
@@ -214,6 +225,10 @@ def load_settings(path: str | Path) -> dict:
         if not good:
             raise ValueError(f"bad config {path}: bad {key}")
     try:
+        settings["nfl_color"] = _rgb(favorites.get("color"))
+    except ValueError as error:
+        raise ValueError(f"bad config {path}: bad [favorites] color") from error
+    try:
         settings["quiet_hours"] = _quiet_hours(config.get("quiet_hours"))
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f"bad config {path}: bad [quiet_hours]") from error
@@ -237,6 +252,7 @@ def build_rotation(
         settings["vram_total_gb"],
         _log,
         nfl_team=settings["nfl_team"],
+        nfl_color=settings["nfl_color"],
     )
     return Rotation(
         entries,
@@ -266,8 +282,18 @@ def list_ports_command(serial_port: str, list_ports) -> int:
     return 0
 
 
+def preview_color(settings: dict) -> tuple[int, int, int]:
+    """The colour that celebration previews draw the favorite in."""
+    return favorite_color(team_abbr(settings["nfl_team"]), settings["nfl_color"])
+
+
 def frame_source(
-    name: str, width: int, height: int, seed: int | None, message: str | None = None
+    name: str,
+    width: int,
+    height: int,
+    seed: int | None,
+    message: str | None = None,
+    color: tuple[int, int, int] = TEXT_COLOUR,
 ):
     """A (frame number, seconds in) -> pixels function for the named pattern."""
     if name == "text":
@@ -284,7 +310,7 @@ def frame_source(
         showcase = Showcase(width, height)
         return lambda frame, elapsed: pixels(showcase.draw(elapsed))
     if name in celebrations.KINDS:
-        preview = Celebration(name, width, height)
+        preview = Celebration(name, width, height, color)
         return lambda frame, elapsed: pixels(preview.loop(elapsed))
     if name in PATTERNS:
         return lambda frame, elapsed: PATTERNS[name](width, height, frame)
@@ -349,7 +375,8 @@ def sim_command(
 ) -> int:
     animating = lambda: False
     if args.celebration:
-        preview = Celebration(args.celebration, width, height)
+        color = preview_color(settings)
+        preview = Celebration(args.celebration, width, height, color)
         render = preview.loop
         cycle_seconds = lambda: preview.seconds
     elif settings is None:
@@ -402,8 +429,10 @@ def main(
     try:
         serial_port, width, height = load_config(args.config)
         settings = None
-        if args.command == "run" or (
-            args.command == "sim" and not (args.showcase or args.celebration)
+        if (
+            args.command == "run"
+            or (args.command == "sim" and not args.showcase)
+            or getattr(args, "pattern", None) in celebrations.KINDS
         ):
             settings = load_settings(args.config)
     except ValueError as error:
@@ -457,7 +486,8 @@ def main(
             args.seconds = Celebration(args.pattern, width, height).seconds
         else:
             args.seconds = DEFAULT_SECONDS
-    render = frame_source(args.pattern, width, height, args.seed, args.text)
+    color = preview_color(settings) if settings else TEXT_COLOUR
+    render = frame_source(args.pattern, width, height, args.seed, args.text, color)
     link = connect(args.brightness)
     return stream(render, link, args.fps, args.seconds, clock, sleep)
 

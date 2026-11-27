@@ -9,23 +9,22 @@ from matrixd.render.fonts import NORMAL, SMALL
 from matrixd.render.text import text, text_width
 from matrixd.screens.base import WHITE
 from matrixd.screens.nfl_live import SIDES, identity, same_game
-from matrixd.screens.nfl_next import EAGLES_GREEN, EAGLES_SILVER
+from matrixd.screens.nfl_next import SILVER
 
 FPS = 30
-# The eagle and the marquee are the Eagles', so no other favorite gets them.
-TEAM = "PHI"
 _EAGLE_SECONDS = 1.0
 _MARQUEE_SPEED = 40  # pixels per second
-_MARQUEE = (("FLY ", EAGLES_SILVER), ("EAGLES ", EAGLES_GREEN), ("FLY", EAGLES_SILVER))
-_MARQUEE_WIDTH = text_width("".join(word for word, _ in _MARQUEE), NORMAL)
+# The middle word is in the team's colour, the others in silver.
+_MARQUEE = ("FLY ", "EAGLES ", "FLY")
+_MARQUEE_WIDTH = text_width("".join(_MARQUEE), NORMAL)
 _FLASH_SECONDS = 1.5
 KINDS = ("td", "fg", "safety", "opponent")
 _BY_POINTS = {2: "safety", 3: "fg", 6: "td", 7: "td", 8: "td"}
 
-# The eagle faces right. S: wing, G: body, W: head and tail, Y: beak.
+# The eagle faces right. S: wing, G: body (the team's colour), W: head and tail,
+# Y: beak.
 _EAGLE_COLORS = {
-    "S": EAGLES_SILVER,
-    "G": EAGLES_GREEN,
+    "S": SILVER,
     "W": WHITE,
     "Y": (255, 200, 0),
 }
@@ -114,8 +113,10 @@ class Celebration:
     A steady frame does not pulse or flash, for quiet hours.
     """
 
-    def __init__(self, kind: str, width: int, height: int):
+    def __init__(self, kind: str, width: int, height: int, color=WHITE):
+        """`color` is the favorite team's."""
         self.kind = kind
+        self.color = color
         self.size = (width, height)
         self.seconds = (
             _EAGLE_SECONDS + (width + _MARQUEE_WIDTH) / _MARQUEE_SPEED
@@ -149,15 +150,16 @@ class Celebration:
         left = round((canvas.width + width) * elapsed / _EAGLE_SECONDS) - width
         top = (canvas.height - len(art)) // 2
         draw = ImageDraw.Draw(canvas)
+        colors = _EAGLE_COLORS | {"G": self.color}
         for row, dots in enumerate(art):
             for column, dot in enumerate(dots):
                 if dot != ".":
-                    draw.point((left + column, top + row), _EAGLE_COLORS[dot])
+                    draw.point((left + column, top + row), colors[dot])
 
     def _scroll(self, canvas: Image.Image, elapsed: float) -> None:
         left = canvas.width - math.floor(elapsed * _MARQUEE_SPEED + 1e-6)
         top = (canvas.height - NORMAL.height) // 2
-        for word, color in _MARQUEE:
+        for word, color in zip(_MARQUEE, (SILVER, self.color, SILVER), strict=True):
             text(canvas, left, top, word, NORMAL, color)
             left += text_width(word, NORMAL) + 1
 
@@ -165,8 +167,8 @@ class Celebration:
         label = self.kind.upper()
         font = NORMAL if text_width(label, NORMAL) <= canvas.width - 2 else SMALL
         top = (canvas.height - font.height) // 2
-        text(canvas, canvas.width // 2, top, label, font, EAGLES_SILVER, "center")
+        text(canvas, canvas.width // 2, top, label, font, SILVER, "center")
         if int(elapsed * 4 + 1e-6) % 2 == 0:
             ImageDraw.Draw(canvas).rectangle(
-                (0, 0, canvas.width - 1, canvas.height - 1), outline=EAGLES_GREEN
+                (0, 0, canvas.width - 1, canvas.height - 1), outline=self.color
             )
