@@ -179,7 +179,9 @@ def test_captured_live_scoreboard_reaches_the_panel(espn, providers):
     text(expected, 16, 1, "DEN 46", TINY, WHITE, "center")
     text(expected, 16, 9, "RUN +4", TINY, WHITE, "center")
     assert frame.crop((0, 0, 32, 6)).tobytes() == expected.crop((0, 0, 32, 6)).tobytes()
-    assert frame.crop((0, 9, 32, 16)).tobytes() == expected.crop((0, 9, 32, 16)).tobytes()
+    assert (
+        frame.crop((0, 9, 32, 16)).tobytes() == expected.crop((0, 9, 32, 16)).tobytes()
+    )
     assert frame.getpixel((17, 7)) == WHITE
 
 
@@ -213,7 +215,9 @@ def test_captured_live_scoreboard_reaches_the_panel(espn, providers):
         ),
     ],
 )
-def test_scoreboard_live_detail_fields_are_independent(espn, providers, situation, expected):
+def test_scoreboard_live_detail_fields_are_independent(
+    espn, providers, situation, expected
+):
     item = event(fixture("nfl_live_scoreboard"), "DEN @ PIT")
     item["competitions"][0]["situation"] = situation
     [game] = scoreboard_games(espn, providers, item)

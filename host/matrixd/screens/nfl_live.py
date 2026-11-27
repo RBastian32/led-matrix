@@ -79,7 +79,9 @@ def _has_field_page(game):
     return (
         game.get("state") == "in"
         and not _is_halftime(game)
-        and any(game.get(key) is not None for key in ("yard_text", "yard_line", "last_play"))
+        and any(
+            game.get(key) is not None for key in ("yard_text", "yard_line", "last_play")
+        )
     )
 
 
@@ -218,7 +220,11 @@ class NflLive(Screen):
                         )
                 else:
                     _draw_line(
-                        canvas, label, y, color, left=1 if final else 4,
+                        canvas,
+                        label,
+                        y,
+                        color,
+                        left=1 if final else 4,
                         right=4 if final else 1,
                     )
                 if not final and game.get("possession") == side:

@@ -185,7 +185,9 @@ def test_live_rotation_gives_the_field_page_its_configured_time():
     game = GAME | {"yard_text": "DAL 49"}
     provider = SimpleNamespace(fetch=lambda: {"games": [game]}, stale=False)
     entries = build_entries(["clock"], {"nfl_live_page": 8}, 24, print, nfl_team="PHI")
-    rotation = Rotation(entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print)
+    rotation = Rotation(
+        entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print
+    )
     rotation.render(0)
     ctx = Context(32, 16, NOW)
     expected = ctx.canvas()
