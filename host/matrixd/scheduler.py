@@ -425,11 +425,11 @@ class Rotation:
     ) -> Image.Image | None:
         """The celebration's frame, while one is on."""
         if self._scores:
+            # Keep the baseline while no read can be trusted to move it.
+            held = self._unconfirmed(game) if game else self._has_compatible_game(ctx)
             if ctx.nfl_scoreboard_stale:
                 self._scores.update(None)
-            elif not (
-                self._unconfirmed(game) if game else self._has_compatible_game(ctx)
-            ):
+            elif not held:
                 kinds = self._scores.update(game)
                 self._waiting += [(kind, self._scores.opponent) for kind in kinds]
             if game:
