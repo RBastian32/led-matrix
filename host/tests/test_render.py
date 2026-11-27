@@ -16,7 +16,7 @@ FONTS = {
     "tiny": (TINY, 3, 5, PRINTABLE),
     "small": (SMALL, 4, 6, PRINTABLE),
     "normal": (NORMAL, 5, 7, PRINTABLE),
-    "big": (BIG, 7, 13, " 0123456789:-"),
+    "big": (BIG, 7, 13, " 0123456789:-LTW"),
 }
 _, WIDTH, HEIGHT = load_config(DEFAULT_CONFIG)
 
@@ -84,7 +84,7 @@ def test_unknown_character_draws_the_placeholder(name, char):
     assert lit(drawn(0, 0, char, font)) == expected
 
 
-def test_big_font_draws_the_placeholder_for_letters():
+def test_big_font_draws_the_placeholder_for_unsupported_letters():
     assert lit(drawn(0, 0, "A", BIG)) == lit(drawn(0, 0, "é", BIG))
 
 
