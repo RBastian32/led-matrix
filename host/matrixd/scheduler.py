@@ -3,6 +3,7 @@
 Takeovers, quiet hours and wipes are not here yet.
 """
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -55,6 +56,23 @@ def build_entries(
         if name not in built:
             log(f"skipping screen {name!r}: not built yet")
     return [built[name] for name in names if name in built]
+
+
+class _Frozen:
+    """A provider that repeats what `provider` gives now, or raises."""
+
+    def __init__(self, provider):
+        self._value, self._error, self.stale = None, None, True
+        try:
+            self._value = provider.fetch()
+            self.stale = getattr(provider, "stale", False)  # Ollama's is unread
+        except Exception as error:  # noqa: BLE001 - poll() reports it
+            self._error = error
+
+    def fetch(self):
+        if self._error is not None:
+            raise self._error
+        return self._value
 
 
 class Rotation:
@@ -110,17 +128,25 @@ class Rotation:
             self._since = None
         return base.canvas()
 
-    def cycle_seconds(self, elapsed: float = 0.0) -> float:
-        """How long one turn of every screen takes, with the data as it is."""
-        ctx, failed = self.poll(elapsed)
-        total = 0.0
+    def freeze(self) -> None:
+        """Reads every provider once more, and keeps those readings from now on."""
+        self.providers = {n: _Frozen(p) for n, p in self.providers.items()}
+
+    def cycle_seconds(self, fps: int) -> float:
+        """How long one turn of every screen takes at `fps`, with the data as it is.
+
+        A turn ends on a frame, so it can last longer than the screen asks.
+        """
+        ctx, failed = self.poll(0.0)
+        frames = 0
         for entry in self.entries:
             try:
                 if self._shows(entry, ctx, failed):
-                    total += entry.seconds(ctx)
+                    # render()'s margin; every turn shows at least one frame.
+                    frames += max(1, math.ceil((entry.seconds(ctx) - 1e-6) * fps))
             except Exception as error:  # noqa: BLE001 - as in render()
                 self._report(entry.name, error)
-        return total
+        return frames / fps
 
     def poll(self, elapsed: float) -> tuple[Context, set[str]]:
         """This frame's data, and the providers that raised.

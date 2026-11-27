@@ -296,12 +296,16 @@ def sim_command(
                 now() if start is None else start + timedelta(seconds=elapsed)
             ),
         )
-        render, cycle_seconds = rotation.render, rotation.cycle_seconds
+        render = rotation.render
+        cycle_seconds = lambda: rotation.cycle_seconds(args.fps)
         if args.out is not None:
             if rotation.providers:
                 for wait in PRIME_SECONDS:
                     rotation.poll(0.0)
                     sleep(wait)
+            if args.seconds is None:
+                # The cycle is sized from these readings, so render them too.
+                rotation.freeze()
             start = now()
     if args.out is None:
         return show_window(render, args.scale, args.fps, args.seconds, clock)

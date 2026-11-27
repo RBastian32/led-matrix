@@ -336,6 +336,71 @@ def test_sim_export_waits_for_the_first_readings(tmp_path, clock, now, providers
     assert exported(out)[0] == expected(Vitals(), 0.0, first, providers)
 
 
+def test_sim_export_ends_turns_on_frame_boundaries(tmp_path, clock, now, providers):
+    """0.11 s turns last 2 frames at 10 FPS, so the sum of durations is short."""
+    config = write_config(
+        tmp_path,
+        "[rotation.durations]\nclock = 0.11\nvitals_page = 0.11\nlocal_ai = 0.11",
+    )
+    out = tmp_path / "frames"
+    argv = ["--out", str(out), "--scale", "1", "--config", config]
+    assert sim(argv, clock, now, providers) == 0
+    first = (now() - START).total_seconds()
+    vitals = Vitals(0.11)
+    turns = [
+        (Clock(), (0.0, 0.1)),
+        (vitals, (0.0, 0.1, 0.2)),
+        (LocalAi(), (0.0, 0.1)),
+    ]
+    shown = [(screen, elapsed) for screen, times in turns for elapsed in times]
+    assert exported(out) == [
+        expected(screen, elapsed, first + n / 10, providers)
+        for n, (screen, elapsed) in enumerate(shown)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "early"),
+    [("ollama", {"models": []}), ("gpu", {"status": NO_GPU})],
+)
+def test_sim_export_renders_the_readings_it_was_sized_for(
+    tmp_path, clock, now, providers, source, early
+):
+    """A result that lands mid-export must not change the cycle."""
+    provider = providers[source]
+    late, provider.value = provider.value, early
+    fetch = provider.fetch
+
+    def arrives_late():
+        value = fetch()
+        # Two priming reads and one for the export come first.
+        if provider.fetches == 3:
+            provider.value = late
+        return value
+
+    provider.fetch = arrives_late
+    # A turn that appears in the middle would push the last one out of the export.
+    order = {"ollama": '["clock", "local_ai", "vitals"]', "gpu": '["vitals", "clock"]'}
+    config = write_config(tmp_path, f"screens = {order[source]}")
+    out = tmp_path / "frames"
+    argv = ["--out", str(out), "--scale", "1", "--config", config]
+    assert sim(argv, clock, now, providers) == 0
+    # No models: no Local AI turn. No GPU: one Vitals page.
+    seconds, vitals_at = {"ollama": (10 + 10, 10), "gpu": (5 + 10, 0)}[source]
+    frames = exported(out)
+    assert len(frames) == seconds * 10
+    first = (now() - START).total_seconds()
+    assert frames[vitals_at * 10] == expected(
+        Vitals(), 0.0, first + vitals_at, providers, **{source: early}
+    )
+    assert frames[-1] == expected(
+        *{"ollama": (Vitals(), 9.9), "gpu": (Clock(), 9.9)}[source],
+        first + seconds - 0.1,
+        providers,
+        **{source: early},
+    )
+
+
 def test_sim_window_shows_the_rotation(fake_tk, clock, now, providers):
     argv = ["--scale", "1", "--seconds", "12", "--fps", "1"]
     assert sim(argv, clock, now, providers) == 0
