@@ -1,12 +1,57 @@
 """The models Ollama has loaded (GET /api/ps)."""
 
+import http.client
+import io
 import json
-import urllib.request
+import socket
+import threading
+import time
+import urllib.parse
 
 from matrixd.providers.base import Provider
 
 # config.example.toml [ollama] base_url overrides it.
 DEFAULT_BASE_URL = "http://localhost:11434"
+
+
+def _cut(sock: socket.socket) -> None:
+    try:
+        sock.shutdown(socket.SHUT_RDWR)  # wakes a read blocked in another thread
+    except OSError:
+        pass  # already closed
+
+
+def get(url: str, timeout: float) -> io.BytesIO:
+    """GET url, allowing `timeout` seconds for the whole exchange.
+
+    A socket timeout bounds only each wait, so a reply that trickles in would
+    never end: a timer shuts the socket down at the deadline instead.
+    """
+    parts = urllib.parse.urlsplit(url)
+    connection = {
+        "http": http.client.HTTPConnection,
+        "https": http.client.HTTPSConnection,
+    }[parts.scheme](parts.netloc, timeout=timeout)
+    deadline = time.monotonic() + timeout
+    timer = None
+    try:
+        connection.connect()
+        left = max(0.0, deadline - time.monotonic())
+        timer = threading.Timer(left, _cut, [connection.sock])
+        timer.daemon = True
+        timer.start()
+        connection.request("GET", parts.path)
+        reply = connection.getresponse()
+        body = reply.read()
+        if time.monotonic() >= deadline:  # the body may be cut short
+            raise TimeoutError(f"no complete reply in {timeout} s")
+        if reply.status != 200:
+            raise OSError(f"HTTP {reply.status} {reply.reason}")
+        return io.BytesIO(body)
+    finally:
+        if timer:
+            timer.cancel()
+        connection.close()
 
 
 class OllamaProvider(Provider):
@@ -18,9 +63,7 @@ class OllamaProvider(Provider):
 
     poll_interval = 3.0
 
-    def __init__(
-        self, base_url=DEFAULT_BASE_URL, *, urlopen=urllib.request.urlopen, **kwargs
-    ):
+    def __init__(self, base_url=DEFAULT_BASE_URL, *, urlopen=get, **kwargs):
         super().__init__(**kwargs)
         self._url = f"{base_url.rstrip('/')}/api/ps"
         self._urlopen = urlopen
@@ -34,6 +77,11 @@ class OllamaProvider(Provider):
     def read(self) -> dict:
         with self._urlopen(self._url, timeout=self.timeout) as reply:
             data = json.load(reply)
+        models = data.get("models")
+        if models is None:
+            models = []
+        if not isinstance(models, list):
+            raise TypeError("models is not a list")
         return {
             "models": [
                 {
@@ -41,7 +89,7 @@ class OllamaProvider(Provider):
                     "size": model.get("size"),
                     "size_vram": model.get("size_vram"),
                 }
-                for model in data.get("models") or []
+                for model in models
                 if isinstance(model, dict)
             ]
         }

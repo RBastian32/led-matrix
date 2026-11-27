@@ -8,7 +8,9 @@ from a real device or server; sbx-6ja.31 replaces them with real captures.
 import copy
 import io
 import json
+import socket
 import threading
+import time
 import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
@@ -555,7 +557,18 @@ def test_ollama_missing_fields(clock, data, models):
     assert not provider.stale
 
 
-@pytest.mark.parametrize("body", [b"not json", b"[]", b'{"models": 3}'])
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not json",
+        b"[]",
+        b'{"models": 3}',
+        b'{"models": {}}',
+        b'{"models": {"name": "m:7b"}}',
+        b'{"models": ""}',
+        b'{"models": "m:7b"}',
+    ],
+)
 def test_ollama_bad_reply_is_a_failure(clock, body):
     provider, fake = ollama_source(clock)
     fake.body = body
@@ -567,4 +580,75 @@ def test_ollama_unreachable_reports_no_models(clock):
     provider, fake = ollama_source(clock)
     fake.error = urllib.error.URLError("connection refused")
     assert provider.fetch() == {"models": []}
+    assert provider.stale
+
+
+HEAD = b"HTTP/1.1 200 OK\r\nConnection: close\r\n"
+TRICKLE_LIMIT_S = 3.0  # then the server gives up, so a failing test ends
+
+
+@pytest.fixture
+def loopback():
+    """serve(*replies) -> base_url of a server on this computer only.
+
+    Each reply is (first bytes, trickle): with trickle, a space follows every
+    20 ms until the client goes away, so no single socket wait is long.
+    """
+    server = socket.create_server(("127.0.0.1", 0))
+    server.settimeout(TRICKLE_LIMIT_S)
+    done = threading.Event()
+    threads = []
+
+    def run(replies):
+        for first, trickle in replies:
+            conn, _ = server.accept()
+            with conn:
+                conn.recv(4096)
+                end = time.monotonic() + TRICKLE_LIMIT_S
+                try:
+                    conn.sendall(first)
+                    while trickle and time.monotonic() < end and not done.wait(0.02):
+                        conn.sendall(b" ")
+                except OSError:
+                    pass  # the client gave up
+
+    def serve(*replies):
+        threads.append(threading.Thread(target=run, args=(replies,), daemon=True))
+        threads[-1].start()
+        return f"http://127.0.0.1:{server.getsockname()[1]}"
+
+    yield serve
+    done.set()
+    for thread in threads:
+        thread.join(TRICKLE_LIMIT_S)
+    server.close()
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        pytest.param(HEAD + b"\r\n{", id="body"),
+        pytest.param(HEAD + b"X-Slow:", id="headers"),
+    ],
+)
+def test_ollama_reply_that_never_ends_is_cut_off_and_retried(clock, loopback, first):
+    body = json.dumps(fixture("ollama")).encode()
+    url = loopback((first, True), (HEAD + b"\r\n" + body, False))
+    provider = OllamaProvider(url, clock=clock, submit=inline)
+    provider.timeout = 0.2
+
+    start = time.monotonic()
+    assert provider.fetch() == {"models": []}
+    assert time.monotonic() - start < TRICKLE_LIMIT_S / 2
+    assert provider.stale
+
+    clock.now += MAX_BACKOFF_S
+    assert provider.fetch()["models"]
+    assert not provider.stale
+
+
+def test_ollama_error_status_is_a_failure(clock, loopback):
+    url = loopback((b'HTTP/1.1 500 Oops\r\n\r\n{"models": []}', False))
+    provider = OllamaProvider(url, clock=clock, submit=inline)
+    provider.fetch()
     assert provider.stale
