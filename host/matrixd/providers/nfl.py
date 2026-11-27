@@ -258,6 +258,16 @@ class ScoreboardProvider(_EspnProvider):
         self.poll_interval = LIVE_POLL_S if live else IDLE_POLL_S
         return {"games": games}
 
+    def fetch(self) -> dict:
+        value = super().fetch()
+        for game in value["games"]:
+            for side in (game["home"], game["away"]):
+                # A colour in this reply, even white, wins over an earlier one.
+                for key, colour in self._colors.get(side["abbr"], {}).items():
+                    if side[key] is None:
+                        side[key] = colour
+        return value
+
 
 class ScheduleProvider(_EspnProvider):
     """fetch() -> {"next": game, "last": game, "bye_week": int, "record": str}.

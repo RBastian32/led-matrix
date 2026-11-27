@@ -16,7 +16,8 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from matrixd.__main__ import DEFAULT_CONFIG, build_rotation, load_settings
+from matrixd.__main__ import DEFAULT_CONFIG, build_rotation, load_settings, stream
+from matrixd.celebrations import Celebration
 from matrixd.providers.base import MAX_TIMEOUT_S
 from matrixd.providers.nfl import (
     IDLE_POLL_S,
@@ -35,6 +36,7 @@ from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
 from matrixd.screens.nfl_live import NflLive
 from matrixd.screens.nfl_next import NflNext, game_day_color, team_color
+from matrixd.sim import show_window
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 NAMES = ("nfl_scoreboard", "nfl_schedule", "nfl_standings")
@@ -657,6 +659,75 @@ def test_an_explicit_white_scoreboard_colour_is_preserved(espn, providers):
     assert away["color"] == WHITE
 
 
+def set_team_colour(espn, abbr, colour):
+    """Sets `abbr`'s colour in the scoreboard reply, or omits it for None."""
+    for item in espn.data["nfl_scoreboard"]["events"]:
+        for competitor in item["competitions"][0]["competitors"]:
+            team = competitor["team"]
+            if team["abbreviation"] == abbr:
+                team.pop("color", None)
+                if colour:
+                    team["color"] = colour
+
+
+def scoreboard_colour(providers, abbr):
+    return next(
+        side["color"]
+        for game in read(providers, "nfl_scoreboard")["games"]
+        for side in (game["home"], game["away"])
+        if side["abbr"] == abbr
+    )
+
+
+@pytest.mark.parametrize(
+    ("later", "expected"),
+    [(None, "1234d0"), ("ffffff", "ffffff"), ("d01234", "d01234")],
+)
+def test_a_reply_without_a_colour_keeps_the_one_seen_before(
+    espn, providers, clock, later, expected
+):
+    set_team_colour(espn, "DAL", "1234d0")
+    assert scoreboard_colour(providers, "DAL") == ensure_visible("1234d0")
+    set_team_colour(espn, "DAL", later)
+    clock.now += IDLE_POLL_S
+    assert scoreboard_colour(providers, "DAL") == ensure_visible(expected)
+
+
+def test_the_scoreboard_takes_a_colour_from_the_schedule(espn, providers):
+    set_team_colour(espn, "PHI", None)
+    read(providers, "nfl_schedule")
+    assert scoreboard_colour(providers, "PHI") == ensure_visible("06424d")
+
+
+def test_the_takeover_uses_the_colour_an_earlier_reply_gave(espn, clock):
+    providers = nfl_providers("DAL", urlopen=espn, clock=clock, submit=inline)
+    item = live_event()
+    espn.data["nfl_scoreboard"] = {"events": [item]}
+    home = next(
+        c for c in item["competitions"][0]["competitors"] if c["homeAway"] == "home"
+    )
+    assert home["team"]["abbreviation"] == "DAL"
+    set_team_colour(espn, "DAL", "1234d0")
+    home["score"] = "0"
+    settings = load_settings(DEFAULT_CONFIG) | {
+        "nfl_team": "DAL",
+        "nfl_color": None,
+        "eagle": False,
+        "quiet_hours": None,
+    }
+    scoreboard = {"nfl_scoreboard": providers["nfl_scoreboard"]}
+    rotation = build_rotation(settings, 32, 16, scoreboard, lambda elapsed: START)
+    rotation.render(0)
+
+    set_team_colour(espn, "DAL", None)
+    home["score"] = "6"
+    clock.now += LIVE_POLL_S
+    frame = rotation.render(1)
+    assert rotation.celebrating
+    expected = Celebration("td", 32, 16, ensure_visible("1234d0"))
+    assert frame.tobytes() == expected.draw(0).tobytes()
+
+
 # -- screens ---------------------------------------------------------------
 
 
@@ -1166,6 +1237,77 @@ def test_the_daemon_passes_its_frame_rate_to_the_standings(context):
     ctx = replace(context, nfl_schedule_stale=True)
     # 2 s still, 17 steps of one frame each, 2 s still.
     assert screen.seconds(ctx) == pytest.approx(2 + 17 * 0.5 + 2)
+
+
+def shown_offsets(ctx, frames):
+    """Each frame's place in the standings scroll, 0 to 18."""
+    screen = NflNext("PHI")
+    times = [0, *(2 + step * 0.2 for step in range(18))]
+    steps = [screen.render(replace(ctx, elapsed=at)).tobytes() for at in times]
+    assert len(set(steps)) == 19
+    return [steps.index(frame) for frame in frames]
+
+
+def assert_scrolls_1_px_at_a_time(offsets):
+    assert all(
+        after - before in (0, 1) for before, after in itertools.pairwise(offsets)
+    )
+    assert offsets[0] == 0
+    assert offsets[-1] == 18
+
+
+def test_the_sim_window_scrolls_the_standings_1_px_at_a_time(context, fake_tk, clock):
+    # At 3 FPS Tk's whole milliseconds wake it just before or after each step.
+    screen = NflNext("PHI", fps=3)
+    ctx = replace(context, nfl_schedule_stale=True)
+    frames = []
+
+    def render(elapsed):
+        frame = screen.render(replace(ctx, elapsed=elapsed))
+        frames.append(frame.tobytes())
+        return frame
+
+    show_window(render, 1, 3, screen.seconds(ctx) - 0.1, clock)
+    assert_scrolls_1_px_at_a_time(shown_offsets(ctx, frames))
+
+
+def test_a_late_stream_frame_does_not_skip_a_scroll_pixel(context, clock):
+    screen = NflNext("PHI", fps=2)
+    ctx = replace(context, nfl_schedule_stale=True)
+    # Render times that put the frames at 2.49 s and 3.01 s, not 2 s and 2.5 s.
+    delays = {1.5: 0.99, 2.49: 0.52}
+    frames = []
+
+    class Link:
+        naks = reconnects = 0
+
+        def poll(self, end):
+            pass
+
+        def send_frame(self, payload, period):
+            return True
+
+        def read(self):
+            pass
+
+        def close(self):
+            pass
+
+    def render(frame, elapsed):
+        frames.append(screen.render(replace(ctx, elapsed=elapsed)).tobytes())
+        clock.sleep(delays.get(round(elapsed, 2), 0))
+        return [(0, 0, 0)] * 512
+
+    stream(render, Link(), 2, screen.seconds(ctx) - 0.1, clock, clock.sleep)
+    assert_scrolls_1_px_at_a_time(shown_offsets(ctx, frames))
+
+
+def test_the_standings_scroll_starts_over_on_a_new_turn(context):
+    screen = NflNext("PHI")
+    ctx = replace(context, nfl_schedule_stale=True)
+    top = screen.render(replace(ctx, elapsed=0)).tobytes()
+    screen.render(replace(ctx, elapsed=3))
+    assert screen.render(replace(ctx, elapsed=0)).tobytes() == top
 
 
 @pytest.mark.parametrize("today", ["next", "last"])

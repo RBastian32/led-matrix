@@ -61,6 +61,15 @@ def test_safety_ends_with_safety_and_2_points(color):
         assert frame("safety", at, color).tobytes() == expected.tobytes()
 
 
+def test_the_generic_touchdown_lasts_3_seconds():
+    assert Celebration("td", 32, 16, GREEN).seconds == 3
+
+
+def test_the_other_flashes_keep_their_length():
+    assert Celebration("td", 32, 16, GREEN, short=True).seconds == 1.5
+    assert Celebration("td", 32, 16, GREEN, eagle=True).seconds != 3
+
+
 @pytest.mark.parametrize("color", [(0, 0, 0), (0, 0, 60)])
 def test_the_result_words_stay_legible_in_a_dark_colour(color):
     visible = ensure_visible(bytes(color).hex())

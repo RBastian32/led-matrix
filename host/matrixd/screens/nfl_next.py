@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime
+from itertools import accumulate
 
 from PIL import Image
 
@@ -189,8 +190,9 @@ class NflNext(Screen):
         self.team = team
         self.page_seconds = page_seconds
         self.color = color
-        # No step is shorter than a frame, so that no frame skips a pixel.
+        # No step is shorter than a frame, so that frames on time show each one.
         self.scroll_step = max(_SCROLL_STEP_SECONDS, 1 / fps if fps else 0)
+        self._drawn: tuple[int, float] | None = None  # the last page and when
 
     def _pages(self, ctx: Context):
         """(seconds, [text() arguments]) for each page or scroll step."""
@@ -348,11 +350,19 @@ class NflNext(Screen):
 
     def render(self, ctx: Context) -> Image.Image:
         canvas = ctx.canvas()
-        elapsed = ctx.elapsed
-        for duration, items in self._pages(ctx):
-            if elapsed + 1e-6 < duration:
-                for item in items:
-                    text(canvas, *item)
-                break
-            elapsed -= duration
+        pages = list(self._pages(ctx))
+        ends = accumulate(duration for duration, _ in pages)
+        index = next(
+            (i for i, end in enumerate(ends) if ctx.elapsed + 1e-6 < end), len(pages)
+        )
+        # A frame early or late must not skip a scroll step: while the frames
+        # keep coming, go on by one page at most. The holds absorb the delay.
+        if self._drawn:
+            last, at = self._drawn
+            if 0 <= ctx.elapsed - at < _STANDINGS_HOLD_SECONDS:
+                index = min(index, last + 1)
+        self._drawn = index, ctx.elapsed
+        if index < len(pages):
+            for item in pages[index][1]:
+                text(canvas, *item)
         return canvas

@@ -19,6 +19,7 @@ _MARQUEE_SPEED = 40  # pixels per second
 _MARQUEE = ("FLY ", "EAGLES ", "FLY")
 _MARQUEE_WIDTH = text_width("".join(_MARQUEE), NORMAL)
 _FLASH_SECONDS = 1.5
+_TD_SECONDS = 3  # the favorite's touchdown without the eagle (SPEC §5.5)
 # A field goal, a safety and the sad eagle: the scene, then its result.
 _SCENE_SECONDS = 1.5
 _RESULT_SECONDS = 1.5
@@ -217,6 +218,8 @@ class Celebration:
             self.seconds = _EAGLE_SECONDS + (width + _MARQUEE_WIDTH) / _MARQUEE_SPEED
         elif self._mourns or kind in ("fg", "safety"):
             self.seconds = _SCENE_SECONDS + _RESULT_SECONDS
+        elif kind == "td":
+            self.seconds = _TD_SECONDS
         else:
             self.seconds = _FLASH_SECONDS
 
