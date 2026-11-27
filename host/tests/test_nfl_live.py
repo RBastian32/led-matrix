@@ -197,7 +197,7 @@ def test_rotation_starts_and_ends_live_mode_and_expires_final():
     assert frame(1852) == expected("clock", 1852, 1852)
 
 
-def _scoring_rotation(team="PHI", quiet_hours=None, now=NOW):
+def _scoring_rotation(team="PHI", quiet_hours=None, now=NOW, eagle=False):
     provider = SimpleNamespace(stale=False, game=GAME)
     provider.fetch = lambda: {"games": [provider.game]}
     entries = build_entries(["clock"], {}, 24, print, nfl_team=team)
@@ -209,6 +209,7 @@ def _scoring_rotation(team="PHI", quiet_hours=None, now=NOW):
         lambda _: now,
         print,
         quiet_hours=quiet_hours,
+        eagle=eagle,
     )
     return rotation, provider
 
@@ -255,8 +256,7 @@ def test_score_celebration_replay(td):
 @pytest.mark.parametrize(
     ("kind", "at", "name"),
     [
-        ("td", 0.6, "eagle"),
-        ("td", 1.8, "marquee"),
+        ("td", 0, "td"),
         ("fg", 0, "fg"),
         ("safety", 0, "safety"),
         ("opponent", 0, "opponent"),
@@ -264,6 +264,36 @@ def test_score_celebration_replay(td):
 )
 def test_celebration_golden(kind, at, name, golden):
     golden(Celebration(kind, 32, 16, GREEN).draw(at), f"celebration_{name}")
+
+
+@pytest.mark.parametrize(("at", "name"), [(0.6, "eagle"), (1.8, "marquee")])
+def test_eagle_celebration_golden(at, name, golden):
+    celebration = Celebration("td", 32, 16, GREEN, eagle=True)
+    golden(celebration.draw(at), f"celebration_{name}")
+
+
+@pytest.mark.parametrize("eagle", [False, True])
+def test_another_favorites_touchdown_shows_the_configured_takeover(eagle):
+    rotation, provider = _scoring_rotation("DAL", eagle=eagle)
+    colour = (10, 90, 200)
+    home = {"abbr": "DAL", "score": 0, "color": colour}
+    provider.game = GAME | {"away": {"abbr": "NYG", "score": 0}, "home": home}
+    rotation.render(0)
+    provider.game = provider.game | {"home": home | {"score": 6}}
+    expected = Celebration("td", 32, 16, colour, eagle=eagle)
+    for since in (0, 0.25, 1.2):
+        frame = rotation.render(1 + since)
+        assert rotation.celebrating
+        assert frame.tobytes() == expected.draw(since).tobytes()
+    rotation.render(1 + expected.seconds)
+    assert not rotation.celebrating
+
+
+def test_the_generic_touchdown_does_not_flash_in_quiet_hours():
+    celebration = Celebration("td", 32, 16, GREEN)
+    first = celebration.draw(0, steady=True).tobytes()
+    assert celebration.draw(0.25, steady=True).tobytes() == first
+    assert celebration.draw(0.25).tobytes() != first
 
 
 def test_another_favorite_gets_celebrations_in_its_colour():

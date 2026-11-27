@@ -220,6 +220,10 @@ def load_settings(path: str | Path) -> dict:
         settings["nfl_color"] = None if color is None else parse_rgb(color)
     except (AttributeError, ValueError) as error:  # AttributeError: not a string
         raise ValueError(f"bad config {path}: bad [favorites] color") from error
+    celebration = favorites.get("celebration")
+    if celebration not in (None, "eagle"):
+        raise ValueError(f"bad config {path}: bad [favorites] celebration")
+    settings["eagle"] = celebration == "eagle"
     try:
         settings["quiet_hours"] = _quiet_hours(config.get("quiet_hours"))
     except (KeyError, TypeError, ValueError) as error:
@@ -255,6 +259,7 @@ def build_rotation(
         now,
         _log,
         quiet_hours=settings["quiet_hours"],
+        eagle=settings["eagle"],
     )
 
 
@@ -287,6 +292,7 @@ def frame_source(
     seed: int | None,
     message: str | None = None,
     color: tuple[int, int, int] = TEXT_COLOUR,
+    eagle: bool = False,
 ):
     """A (frame number, seconds in) -> pixels function for the named pattern."""
     if name == "text":
@@ -303,7 +309,7 @@ def frame_source(
         showcase = Showcase(width, height)
         return lambda frame, elapsed: pixels(showcase.draw(elapsed))
     if name in celebrations.KINDS:
-        preview = Celebration(name, width, height, color)
+        preview = Celebration(name, width, height, color, eagle=eagle)
         return lambda frame, elapsed: pixels(preview.loop(elapsed))
     if name in PATTERNS:
         return lambda frame, elapsed: PATTERNS[name](width, height, frame)
@@ -369,7 +375,9 @@ def sim_command(
     animating = lambda: False
     if args.celebration:
         color = preview_color(settings)
-        preview = Celebration(args.celebration, width, height, color)
+        preview = Celebration(
+            args.celebration, width, height, color, eagle=settings["eagle"]
+        )
         render = preview.loop
         cycle_seconds = lambda: preview.seconds
     elif settings is None:
@@ -470,17 +478,20 @@ def main(
             sleep,
             lambda: rotation.celebrating,
         )
+    eagle = bool(settings) and settings["eagle"]
     if args.seconds is None:
         if args.pattern == "demo":
             args.seconds = Demo.CYCLE_SECONDS
         elif args.pattern == "showcase":
             args.seconds = Showcase(width, height).cycle_seconds
         elif args.pattern in celebrations.KINDS:
-            args.seconds = Celebration(args.pattern, width, height).seconds
+            args.seconds = Celebration(args.pattern, width, height, eagle=eagle).seconds
         else:
             args.seconds = DEFAULT_SECONDS
     color = preview_color(settings) if settings else TEXT_COLOUR
-    render = frame_source(args.pattern, width, height, args.seed, args.text, color)
+    render = frame_source(
+        args.pattern, width, height, args.seed, args.text, color, eagle
+    )
     link = connect(args.brightness)
     return stream(render, link, args.fps, args.seconds, clock, sleep)
 

@@ -48,7 +48,9 @@ From `led-matrix/host`:
   `uv run python -m matrixd send-test td`: preview a score celebration in the
   simulator or on the panel, at 30 FPS, without a live game. The kinds are `td`,
   `fg`, `safety` and `opponent`. The window repeats it until closed; `--out` and
-  `send-test` play it once unless `--seconds` says otherwise. A live
+  `send-test` play it once unless `--seconds` says otherwise. `td` is a "TD!"
+  flash in the favorite's colour, or the flying eagle and its marquee with
+  `[favorites] celebration = "eagle"`. A live
   celebration does not pulse or flash between the `[quiet_hours]` `start` and
   `end` times; a preview always does.
 

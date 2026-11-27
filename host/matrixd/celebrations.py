@@ -110,17 +110,19 @@ class ScoreWatch:
 class Celebration:
     """draw(t) -> the frame `t` seconds in; it is over after `seconds`.
 
+    A touchdown flashes like the other scores, or flies the eagle if `eagle`.
     A steady frame does not pulse or flash, for quiet hours.
     """
 
-    def __init__(self, kind: str, width: int, height: int, color=WHITE):
+    def __init__(self, kind: str, width: int, height: int, color=WHITE, *, eagle=False):
         """`color` is the favorite team's."""
         self.kind = kind
         self.color = color
         self.size = (width, height)
+        self._flies = eagle and kind == "td"
         self.seconds = (
             _EAGLE_SECONDS + (width + _MARQUEE_WIDTH) / _MARQUEE_SPEED
-            if kind == "td"
+            if self._flies
             else _FLASH_SECONDS
         )
 
@@ -130,7 +132,7 @@ class Celebration:
 
     def draw(self, elapsed: float, steady: bool = False) -> Image.Image:
         canvas = new_canvas(*self.size)
-        if self.kind == "td":
+        if self._flies:
             if elapsed < _EAGLE_SECONDS:
                 self._eagle(canvas, elapsed)
             else:
@@ -164,7 +166,7 @@ class Celebration:
             left += text_width(word, NORMAL) + 1
 
     def _flash(self, canvas: Image.Image, elapsed: float) -> None:
-        label = self.kind.upper()
+        label = "TD!" if self.kind == "td" else self.kind.upper()
         font = NORMAL if text_width(label, NORMAL) <= canvas.width - 2 else SMALL
         top = (canvas.height - font.height) // 2
         text(canvas, canvas.width // 2, top, label, font, SILVER, "center")

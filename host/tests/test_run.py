@@ -523,3 +523,21 @@ def test_a_bad_favorite_colour_is_rejected(value, tmp_path):
     path = write_config(tmp_path, top=f"favorites = {{ color = {value} }}")
     with pytest.raises(ValueError, match="color"):
         load_settings(path)
+
+
+@pytest.mark.parametrize(
+    ("table", "eagle"), [("", False), ('celebration = "eagle"', True)]
+)
+def test_the_eagle_celebration_comes_from_the_config(table, eagle, tmp_path):
+    path = write_config(tmp_path, top=f"[favorites]\nnfl_team = 'DAL'\n{table}")
+    settings = load_settings(path)
+    assert settings["eagle"] is eagle
+    rotation = build_rotation(settings, 32, 16, {}, lambda _: START)
+    assert rotation.eagle is eagle
+
+
+@pytest.mark.parametrize("value", ['"hawk"', '""', "true"])
+def test_a_bad_celebration_is_rejected(value, tmp_path):
+    path = write_config(tmp_path, top=f"favorites = {{ celebration = {value} }}")
+    with pytest.raises(ValueError, match="celebration"):
+        load_settings(path)

@@ -136,8 +136,10 @@ class Rotation:
         log: Callable[[str], None],
         *,
         quiet_hours: tuple[time, time] | None = None,  # (start, end), local
+        eagle: bool = False,  # the favorite's touchdowns fly the eagle
     ):
         self.quiet_hours = quiet_hours
+        self.eagle = eagle
         self.entries = entries
         self._live_entries = next(
             (entry.live_rotation for entry in entries if entry.live_rotation), ()
@@ -232,7 +234,8 @@ class Rotation:
             if not self._waiting:
                 return None
             kind = self._waiting.pop(0)
-            self._celebration = Celebration(kind, *self.size, self._color), elapsed
+            celebration = Celebration(kind, *self.size, self._color, eagle=self.eagle)
+            self._celebration = celebration, elapsed
         celebration, start = self._celebration
         # Then a fresh turn; after a walk-off, of the final score.
         self._index = self._live_index if self._final else 0
