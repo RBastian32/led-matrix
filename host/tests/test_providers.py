@@ -8,6 +8,7 @@ from a real device or server; sbx-6ja.31 replaces them with real captures.
 import copy
 import http.client
 import io
+import itertools
 import json
 import socket
 import threading
@@ -680,6 +681,82 @@ def test_get_sends_the_query_string(loopback):
         patch.setattr(socket.socket, "sendall", spy)
         get(f"{server_url}/standings?level=3", timeout=1.0)
     assert any(data.startswith(b"GET /standings?level=3 HTTP") for data in seen)
+
+
+def test_get_gives_up_on_a_hung_setup_and_the_provider_recovers(
+    clock, loopback, monkeypatch
+):
+    body = json.dumps(fixture("ollama")).encode()
+    url = loopback((HEAD + b"\r\n" + body, False))
+    release = threading.Event()
+    lookups = []
+    lookup = socket.getaddrinfo
+
+    def hang_first(*args, **kwargs):
+        lookups.append(threading.current_thread())
+        if len(lookups) == 1:
+            release.wait(TRICKLE_LIMIT_S)
+            raise OSError("late")
+        return lookup(*args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", hang_first)
+    provider = OllamaProvider(url, clock=clock, submit=inline)
+    provider.timeout = 0.2
+
+    start = time.monotonic()
+    assert provider.fetch() == {"models": []}
+    assert time.monotonic() - start < TRICKLE_LIMIT_S / 2
+    assert provider.stale
+
+    clock.now += MAX_BACKOFF_S
+    assert provider.fetch()["models"]
+    assert not provider.stale
+    release.set()
+    lookups[0].join(TRICKLE_LIMIT_S)
+
+
+def test_get_sends_nothing_when_the_setup_ends_after_the_deadline(
+    loopback, monkeypatch
+):
+    server_url = loopback((HEAD + b"\r\n", False))
+    release = threading.Event()
+    threads, sent = [], []
+    connect = http.client.HTTPConnection.connect
+
+    def slow_connect(connection):
+        threads.append(threading.current_thread())
+        release.wait(TRICKLE_LIMIT_S)
+        connect(connection)
+
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", slow_connect)
+    monkeypatch.setattr(
+        socket.socket, "sendall", lambda sock, data, *args: sent.append(data)
+    )
+    with pytest.raises(TimeoutError):
+        get(server_url, timeout=0.1)
+    release.set()
+    threads[0].join(TRICKLE_LIMIT_S)
+    assert not threads[0].is_alive()
+    assert not any(data.startswith(b"GET") for data in sent)
+
+
+def test_retry_interval_backs_off_apart_from_the_poll_interval(clock):
+    jobs = []
+
+    def read():
+        jobs.append(clock.now)
+        raise OSError("gone")
+
+    class Slow(Scripted):
+        poll_interval = 900
+        retry_interval = 30
+
+    provider = Slow(read, clock=clock, submit=inline)
+    for _ in range(4000):
+        provider.fetch()
+        clock.now += 1
+    gaps = [b - a for a, b in itertools.pairwise(jobs)]
+    assert gaps[:6] == [60, 120, 240, 480, 900, 900]
 
 
 def test_get_verifies_https_against_the_system_trust_store(monkeypatch):

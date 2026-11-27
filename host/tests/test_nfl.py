@@ -21,6 +21,8 @@ from matrixd.providers.nfl import (
     nfl_providers,
 )
 from matrixd.render.color import ensure_visible
+from matrixd.scheduler import Entry, Rotation
+from matrixd.screens.base import Screen
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 NAMES = ("nfl_scoreboard", "nfl_schedule", "nfl_standings")
@@ -395,6 +397,50 @@ def test_schedule_gives_the_favorites_colour(providers):
     assert teams["PHI"]["color"] == colour
 
 
+def test_a_partial_reply_does_not_hide_the_other_colour(espn, providers):
+    for item in espn.data["nfl_scoreboard"]["events"]:
+        for competitor in item["competitions"][0]["competitors"]:
+            if competitor["team"]["abbreviation"] == "PHI":
+                del competitor["team"]["color"]
+                competitor["team"]["alternateColor"] = "a5acaf"
+    read(providers, "nfl_scoreboard")
+    away = read(providers, "nfl_schedule")["next"]["away"]
+    assert away["color"] == ensure_visible("06424d")
+    assert away["alt_color"] == ensure_visible("a5acaf")
+
+
+# -- screens ---------------------------------------------------------------
+
+
+def test_the_rotation_gives_screens_the_data_and_stale_flags(clock, espn, providers):
+    seen = []
+
+    class Fake(Screen):
+        def render(self, ctx):
+            seen.append(ctx)
+            return ctx.canvas()
+
+    rotation = Rotation(
+        [Entry("fake", Fake(), lambda ctx: 10, NAMES)],
+        providers,
+        64,
+        32,
+        lambda elapsed: datetime(2026, 11, 26, tzinfo=UTC),
+        pytest.fail,
+    )
+    rotation.render(0.0)
+    ctx = seen[-1]
+    assert ctx.nfl_scoreboard["games"]
+    assert ctx.nfl_schedule["next"]
+    assert ctx.nfl_standings["division"] == "NFC East"
+    assert not any(getattr(ctx, f"{name}_stale") for name in NAMES)
+
+    espn.error = OSError("offline")
+    clock.now += IDLE_POLL_S
+    rotation.render(1.0)
+    assert all(getattr(seen[-1], f"{name}_stale") for name in NAMES)
+
+
 # -- polling and failures --------------------------------------------------
 
 
@@ -434,6 +480,25 @@ def test_first_failure_is_retried_soon(clock, espn, providers):
     espn.error = None
     clock.now += 2 * LIVE_POLL_S
     assert provider.fetch()["games"]
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_repeated_failures_back_off_from_the_live_interval(
+    clock, espn, providers, name
+):
+    provider = providers[name]
+    provider.fetch()  # a good read first: the scoreboard is then idle
+    espn.error = OSError("offline")
+    clock.now += IDLE_POLL_S
+    provider.fetch()
+    for wait in (60, 120, 240, 480, IDLE_POLL_S, IDLE_POLL_S):
+        before = len(espn.requests)
+        clock.now += wait - 1
+        provider.fetch()
+        assert len(espn.requests) == before
+        clock.now += 1
+        provider.fetch()
+        assert len(espn.requests) == before + 1
 
 
 @pytest.mark.parametrize("name", NAMES)

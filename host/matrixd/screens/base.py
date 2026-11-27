@@ -21,8 +21,8 @@ RAMP = ((0, 255, 0), (255, 200, 0), (255, 0, 0))
 class Context:
     """One frame's inputs.
 
-    system, gpu and ollama are what the providers' fetch() returns, and the
-    *_stale flags are their `stale` properties.
+    system, gpu, ollama and nfl_* are what the providers' fetch() returns, and
+    the *_stale flags are their `stale` properties.
     """
 
     width: int
@@ -34,6 +34,12 @@ class Context:
     gpu: dict = field(default_factory=dict)
     gpu_stale: bool = False
     ollama: dict = field(default_factory=dict)
+    nfl_scoreboard: dict = field(default_factory=dict)
+    nfl_scoreboard_stale: bool = False
+    nfl_schedule: dict = field(default_factory=dict)
+    nfl_schedule_stale: bool = False
+    nfl_standings: dict = field(default_factory=dict)
+    nfl_standings_stale: bool = False
 
     @property
     def fresh_system(self) -> dict:

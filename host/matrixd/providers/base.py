@@ -38,7 +38,8 @@ class Provider:
     """Subclasses implement read(), which returns a new dict or raises.
 
     A read that raises, or takes more than `timeout` seconds, marks the data
-    stale and doubles the wait for the next one. A read that never returns
+    stale and doubles the wait for the next one, from `retry_interval` (by
+    default the poll interval). A read that never returns
     leaves the provider stale, and no other read starts behind it.
     """
 
@@ -54,7 +55,11 @@ class Provider:
         self._due = -math.inf  # when the next read may start
         self._started = None  # start time of the read in flight
         self._timed_out = False
-        self._backoff = self.poll_interval  # doubles with each failure
+        self._backoff = self.retry_interval  # doubles with each failure
+
+    @property
+    def retry_interval(self) -> float:
+        return self.poll_interval
 
     def read(self) -> dict:
         raise NotImplementedError
@@ -112,7 +117,7 @@ class Provider:
             else:
                 self._value = value
                 self._stale = False
-                self._backoff = self.poll_interval
+                self._backoff = self.retry_interval
                 self._due = started + self.poll_interval
 
     def _fail(self, now: float):

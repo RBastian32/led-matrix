@@ -138,13 +138,15 @@ def _required_list(data, key: str) -> list:
 
 
 class _EspnProvider(Provider):
-    """colors: {abbreviation: (color, alt_color)}, shared between the providers.
+    """colors: {abbreviation: {"color", "alt_color"}}, shared between the providers.
 
     Only some replies carry team colours, so each fetch() fills in the ones that
-    the scoreboard or the schedule has seen.
+    the scoreboard or the schedule has seen. An unknown colour has no key. A
+    team's dict is replaced, never changed: other threads read it.
     """
 
     poll_interval = IDLE_POLL_S
+    retry_interval = LIVE_POLL_S
 
     def __init__(self, colors: dict, *, urlopen=get, **kwargs):
         super().__init__(**kwargs)
@@ -156,8 +158,7 @@ class _EspnProvider(Provider):
             return json.load(reply)
 
     def _paint(self, team: dict) -> None:
-        if seen := self._colors.get(team["abbr"]):
-            team["color"], team["alt_color"] = seen
+        team.update(self._colors.get(team["abbr"], {}))
 
 
 class ScoreboardProvider(_EspnProvider):
@@ -165,9 +166,6 @@ class ScoreboardProvider(_EspnProvider):
 
     Read every 30 s while a game is on, else every 15 min.
     """
-
-    # Until the first read, so that a failed one is retried soon.
-    poll_interval = LIVE_POLL_S
 
     def empty(self) -> dict:
         return {"games": []}
@@ -177,9 +175,13 @@ class ScoreboardProvider(_EspnProvider):
         games = [game for game in map(_game, events) if game]
         for game in games:
             for side in (game["home"], game["away"]):
-                colors = (side["color"], side["alt_color"])
-                if side["abbr"] and colors != (WHITE, WHITE):
-                    self._colors[side["abbr"]] = colors
+                seen = {
+                    key: side[key]
+                    for key in ("color", "alt_color")
+                    if side[key] != WHITE
+                }
+                if abbr := side["abbr"]:
+                    self._colors[abbr] = self._colors.get(abbr, {}) | seen
         live = any(game["state"] == "in" for game in games)
         self.poll_interval = LIVE_POLL_S if live else IDLE_POLL_S
         return {"games": games}
@@ -219,7 +221,8 @@ class ScheduleProvider(_EspnProvider):
                     played.append(game)
         team = _dict(data.get("team"))
         if color := _colour(team.get("color")):
-            self._colors.setdefault(self._team, (color, WHITE))
+            known = self._colors.get(self._team, {})
+            self._colors[self._team] = {"color": color} | known
         kickoff = itemgetter("kickoff")
         return {
             "next": min(upcoming, key=kickoff, default=None),
