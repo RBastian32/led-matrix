@@ -25,8 +25,15 @@ def lines(*rows, canvas=None):
     return canvas
 
 
+def red_screen():
+    """The opponent's pulse at its brightest."""
+    canvas = new_canvas(32, 16)
+    canvas.paste((128, 0, 0), (0, 0, 32, 16))
+    return canvas
+
+
 def colors(image):
-    return set(image.get_flattened_data())
+    return set(pixels(image))
 
 
 def where(image, color):
@@ -91,10 +98,8 @@ def test_the_tackler_reaches_the_carrier_in_the_end_zone():
 )
 def test_opponent_pulse_shows_who_scored_and_the_new_score(opponent):
     abbr, score = opponent
-    red = new_canvas(32, 16)
-    red.paste((128, 0, 0), (0, 0, 32, 16))
     expected = lines(
-        (0, abbr, NORMAL, WHITE), (8, str(score), NORMAL, WHITE), canvas=red
+        (0, abbr, NORMAL, WHITE), (8, str(score), NORMAL, WHITE), canvas=red_screen()
     )
     assert frame("opponent", 0, opponent=opponent).tobytes() == expected.tobytes()
     later = frame("opponent", 0.5, opponent=opponent)
@@ -109,9 +114,7 @@ def test_opponent_pulse_shows_who_scored_and_the_new_score(opponent):
     ("opponent", "label"), [((None, 7), "7"), (("DAL", None), "DAL")]
 )
 def test_what_is_missing_of_the_opponent_is_left_out(opponent, label):
-    red = new_canvas(32, 16)
-    red.paste((128, 0, 0), (0, 0, 32, 16))
-    expected = lines((4, label, NORMAL, WHITE), canvas=red)
+    expected = lines((4, label, NORMAL, WHITE), canvas=red_screen())
     assert frame("opponent", 0, opponent=opponent).tobytes() == expected.tobytes()
 
 
@@ -143,10 +146,6 @@ def test_then_the_sad_eagle_shows_the_new_score():
         assert celebration.draw(at).tobytes() == expected.tobytes()
 
 
-def test_the_preview_opponent_names_no_team():
-    assert PREVIEW_OPPONENT == ("OPP", 7)
-
-
 @pytest.mark.parametrize(
     ("kind", "eagle"),
     [("fg", False), ("safety", False), ("opponent", False), ("opponent", True)],
@@ -159,9 +158,7 @@ def test_send_test_plays_the_scene(kind, eagle, board, run, tmp_path):
         f'{panel}[favorites]\nnfl_team = "DAL"\ncolor = "00C828"\n{celebration}\n'
     )
     assert run("send-test", kind, "--config", str(config)) == 0
-    played = Celebration(
-        kind, 32, 16, (0, 200, 40), eagle=eagle, opponent=PREVIEW_OPPONENT
-    )
+    played = Celebration(kind, 32, 16, GREEN, eagle=eagle, opponent=PREVIEW_OPPONENT)
     sent = board.payloads(protocol.TYPE_FRAME)
     for at, payload in ((0, sent[0]), (played.seconds - 1 / 30, sent[-1])):
         assert payload == protocol.pack_frame(pixels(played.draw(at)))

@@ -23,6 +23,7 @@ _SCENE_SECONDS = 1.5
 _RESULT_SECONDS = 1.5
 # The opponent that previews show: no real team.
 PREVIEW_OPPONENT = ("OPP", 7)
+Opponent = tuple[str | None, int | None]  # abbreviation, new score
 KINDS = ("td", "fg", "safety", "opponent")
 _BY_POINTS = {2: "safety", 3: "fg", 6: "td", 7: "td", 8: "td"}
 
@@ -108,8 +109,7 @@ class ScoreWatch:
 
     def __init__(self, team: str):
         self.team = team
-        # The latest opponent score: (abbreviation or None, new score).
-        self.opponent: tuple[str | None, int | None] = (None, None)
+        self.opponent: Opponent = (None, None)  # the latest to score
         self._game: dict | None = None  # identity() of the game being watched
         self._scores: dict = {}  # side -> score
         self._after_td: set[str] = set()  # sides whose latest score was a touchdown
@@ -175,12 +175,11 @@ class Celebration:
         color=WHITE,
         *,
         eagle=False,
-        opponent: tuple[str | None, int | None] = (None, None),
+        opponent: Opponent = (None, None),
     ):
         """`color` is the favorite team's.
 
-        `opponent` is the abbreviation and new score to show for kind
-        "opponent"; either can be None.
+        Kind "opponent" shows `opponent`, leaving out what is None.
         """
         self.kind = kind
         self.color = color
@@ -307,3 +306,10 @@ class Celebration:
             ImageDraw.Draw(canvas).rectangle(
                 (0, 0, canvas.width - 1, canvas.height - 1), outline=self.color
             )
+
+
+def preview(kind: str, width: int, height: int, color, eagle: bool) -> Celebration:
+    """The celebration as sim and send-test show it, with no live game."""
+    return Celebration(
+        kind, width, height, color, eagle=eagle, opponent=PREVIEW_OPPONENT
+    )

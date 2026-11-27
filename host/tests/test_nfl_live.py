@@ -252,29 +252,21 @@ def test_score_celebration_replay(td):
 
 
 @pytest.mark.parametrize(
-    ("kind", "at", "name"),
+    ("kind", "at", "eagle", "name"),
     [
-        ("td", 0, "td"),
-        ("fg", 0.75, "fg_kick"),
-        ("fg", 2, "fg_good"),
-        ("safety", 0.5, "safety_run"),
-        ("safety", 1.2, "safety_tackle"),
-        ("safety", 2, "safety_points"),
-        ("opponent", 0, "opponent"),
+        ("td", 0, False, "td"),
+        ("fg", 0.75, False, "fg_kick"),
+        ("fg", 2, False, "fg_good"),
+        ("safety", 0.5, False, "safety_run"),
+        ("safety", 1.2, False, "safety_tackle"),
+        ("safety", 2, False, "safety_points"),
+        ("opponent", 0, False, "opponent"),
+        ("opponent", 0.75, True, "opponent_eagle"),
+        ("opponent", 2, True, "opponent_eagle_score"),
     ],
 )
-def test_celebration_golden(kind, at, name, golden):
-    celebration = Celebration(kind, 32, 16, GREEN, opponent=("DAL", 21))
-    golden(celebration.draw(at), f"celebration_{name}")
-
-
-@pytest.mark.parametrize(
-    ("at", "name"), [(0.75, "opponent_eagle"), (2, "opponent_eagle_score")]
-)
-def test_sad_eagle_golden(at, name, golden):
-    celebration = Celebration(
-        "opponent", 32, 16, GREEN, eagle=True, opponent=("DAL", 21)
-    )
+def test_celebration_golden(kind, at, eagle, name, golden):
+    celebration = Celebration(kind, 32, 16, GREEN, eagle=eagle, opponent=("DAL", 21))
     golden(celebration.draw(at), f"celebration_{name}")
 
 
@@ -327,6 +319,21 @@ def test_the_opponent_is_named_when_a_read_lacks_its_abbreviation():
     # The favorite is still the favorite without its abbreviation.
     nameless = _scored(3, 7) | {"away": {"score": 3}}
     assert watch.update(nameless) == ["fg"]
+
+
+def test_a_waiting_celebration_keeps_the_score_it_was_called_for():
+    rotation, provider = _scoring_rotation()
+    provider.game = _scored(0, 0)
+    rotation.render(0)
+    provider.game = _scored(3, 3)  # ours plays first
+    rotation.render(1)
+    provider.game = _scored(3, 10)
+    rotation.render(2)
+    start = 1 + Celebration("fg", 32, 16).seconds
+    for score in (3, 10):
+        expected = Celebration("opponent", 32, 16, OURS, opponent=("DAL", score))
+        assert rotation.render(start).tobytes() == expected.draw(0).tobytes()
+        start += expected.seconds
 
 
 def _scored(away, home, **changes):

@@ -12,7 +12,7 @@ from datetime import datetime, time
 
 from PIL import Image
 
-from matrixd.celebrations import Celebration, ScoreWatch
+from matrixd.celebrations import Celebration, Opponent, ScoreWatch
 from matrixd.providers.nfl import team_abbr
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
@@ -156,7 +156,8 @@ class Rotation:
         # The favorite's colour, as the game last watched has it.
         self._color = self._live and favorite_color(self._live.team, self._live.color)
         self._celebration: tuple[Celebration, float] | None = None  # and its start
-        self._waiting: list[str] = []  # kinds to play after it
+        # Kinds to play after it, each with the opponent as it was then.
+        self._waiting: list[tuple[str, Opponent]] = []
         # Only the providers that a screen reads are polled.
         needed = {
             name
@@ -220,9 +221,8 @@ class Rotation:
         if self._scores:
             # The final too: the winning score can arrive as the game ends.
             game = live or (self._final[0] if self._final else None)
-            self._waiting += self._scores.update(
-                None if ctx.nfl_scoreboard_stale else game
-            )
+            kinds = self._scores.update(None if ctx.nfl_scoreboard_stale else game)
+            self._waiting += [(kind, self._scores.opponent) for kind in kinds]
             if game:
                 self._color = favorite_color(self._live.team, self._live.color, game)
         if self._celebration:
@@ -233,13 +233,9 @@ class Rotation:
         if not self._celebration:
             if not self._waiting:
                 return None
-            kind = self._waiting.pop(0)
+            kind, opponent = self._waiting.pop(0)
             celebration = Celebration(
-                kind,
-                *self.size,
-                self._color,
-                eagle=self.eagle,
-                opponent=self._scores.opponent,
+                kind, *self.size, self._color, eagle=self.eagle, opponent=opponent
             )
             self._celebration = celebration, elapsed
         celebration, start = self._celebration
