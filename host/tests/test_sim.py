@@ -235,3 +235,9 @@ def test_a_display_failure_closes_the_window(
     assert root.destroyed
     assert len(shown) == fails_on
     assert "no room for the image" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("kind", ["td", "fg", "safety", "opponent"])
+def test_sim_celebration_preview(kind, run, tmp_path):
+    assert run("sim", "--celebration", kind, "--out", str(tmp_path), "--seconds", "0.2") == 0
+    assert len(list(tmp_path.glob("frame_*.png"))) == 6

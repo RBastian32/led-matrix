@@ -190,3 +190,61 @@ def test_rotation_starts_and_ends_live_mode_and_expires_final():
     assert frame(1832) == expected("clock", 1832, 1832)
     assert frame(1842) == expected("vitals", 1842, 1842)
     assert frame(1852) == expected("clock", 1852, 1852)
+
+
+@pytest.mark.parametrize("td", [6, 7, 8])
+def test_score_celebration_replay(td):
+    from matrixd.celebrations import Celebration
+
+    provider = SimpleNamespace(stale=False)
+    provider.fetch = lambda: {"games": [provider.game]}
+    entries = build_entries(["clock"], {}, 24, print, nfl_team="PHI")
+    rotation = Rotation(entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print)
+    live = NflLive("PHI")
+    timeline = [
+        (0, 0, 0, False, "first", None),
+        (21, td, 0, False, "first", "td"),
+        (22, td + 1, 0, False, "first", "td"),
+        (25, td + 1, 0, False, "first", None),
+        (26, td + 4, 0, False, "first", "fg"),
+        (30, td + 6, 0, False, "first", "safety"),
+        (34, td + 6, 7, False, "first", "opponent"),
+        (38, td + 3, 7, False, "first", None),
+        (42, td + 6, 7, True, "first", None),
+        (43, td + 6, 7, False, "first", None),
+        (44, 17, 10, False, "second", None),
+        (48, 23, 10, False, "second", "td"),
+        (52, 25, 10, False, "second", None),
+    ]
+    starts = {}
+    for at, away, home, stale, game_id, kind in timeline:
+        game = GAME | {
+            "id": game_id,
+            "away": GAME["away"] | {"score": away},
+            "home": GAME["home"] | {"score": home},
+        }
+        provider.game, provider.stale = game, stale
+        frame = rotation.render(at)
+        assert rotation.celebrating == bool(kind)
+        if kind:
+            start = starts.get(kind, at) if at == 22 else at
+            starts[kind] = start
+            assert frame.tobytes() == Celebration(kind, 32, 16).draw(at - start).tobytes()
+        elif not stale:
+            assert frame.tobytes() == live.render_game(Context(32, 16, NOW), game).tobytes()
+
+
+@pytest.mark.parametrize(
+    ("kind", "at", "name"),
+    [
+        ("td", 0.6, "eagle"),
+        ("td", 1.8, "marquee"),
+        ("fg", 0, "fg"),
+        ("safety", 0, "safety"),
+        ("opponent", 0, "opponent"),
+    ],
+)
+def test_celebration_golden(kind, at, name, golden):
+    from matrixd.celebrations import Celebration
+
+    golden(Celebration(kind, 32, 16).draw(at), f"celebration_{name}")

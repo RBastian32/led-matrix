@@ -212,3 +212,11 @@ def test_list_ports_marks_a_configured_port(make_port_info, tmp_path, capsys):
 def test_list_ports_with_no_ports(capsys):
     assert main(["list-ports"], list_ports=list) == 0
     assert "no serial ports" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("kind", ["td", "fg", "safety", "opponent"])
+def test_panel_celebration_preview(kind, board, run, clock):
+    start = clock()
+    assert run("send-test", kind, "--seconds", "0.2") == 0
+    assert clock() - start == pytest.approx(0.2)
+    assert len(board.payloads(protocol.TYPE_FRAME)) >= 1
