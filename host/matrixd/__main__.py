@@ -15,7 +15,7 @@ from matrixd.patterns import PATTERNS
 from matrixd.render.canvas import new_canvas, pixels
 from matrixd.render.scroll import message_marquee
 from matrixd.showcase import Showcase
-from matrixd.sim import show_window, write_pngs
+from matrixd.sim import largest_scale, show_window, write_pngs
 from matrixd.transport import Transport, is_matrix, open_serial, usb_product
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.example.toml"
@@ -228,6 +228,12 @@ def main(
     if args.command == "list-ports":
         return list_ports_command(serial_port, list_ports)
     if args.command == "sim":
+        largest = largest_scale(width, height)
+        if args.scale > largest:
+            parser.error(
+                f"--scale {args.scale} makes too large an image; "
+                f"the largest scale for this panel is {largest}"
+            )
         return sim_command(args, width, height, clock)
     if args.seconds is None:
         if args.pattern == "demo":

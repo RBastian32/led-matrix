@@ -13,10 +13,14 @@ From `led-matrix/host`:
 
 - `uv run python -m matrixd sim`: a window with the showcase (every font,
   widget and icon). `--scale` (default 12), `--fps` (default 10) and
-  `--seconds` (default: until you close it) change it.
+  `--seconds` (default: until you close it) change it. A `--scale` that makes
+  an image of more than about 89 million pixels (above 418 for a 32x16 panel)
+  is a usage error.
 - `uv run python -m matrixd sim --out DIR`: writes the frames as numbered PNG
-  files instead (default: one full cycle). Frames left in `DIR` by a longer
-  earlier run are deleted.
+  files instead (default: one full cycle). Each file is marked as written by
+  the simulator. Marked frames in `DIR` are replaced, and those left by a longer
+  earlier run are deleted. If a file with a frame name (`frame_00000.png`) has
+  no mark, nothing is written or deleted. Other files are left alone.
 - `uv run python -m matrixd send-test text "MESSAGE"`: shows the message on the
   panel, centred if it fits, otherwise scrolling. It runs for 10 s unless
   `--seconds` says otherwise.

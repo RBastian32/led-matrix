@@ -204,3 +204,61 @@ def test_render_time_does_not_lower_the_frame_rate(fake_tk, clock, monkeypatch):
     assert main(argv, clock=clock) == 0
     assert times == pytest.approx([0, 0.25, 0.5, 0.75], abs=0.002)
     assert clock() - start == pytest.approx(1, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["frame_00000.png", "frame_00099.png", "FRAME_00001.PNG"],
+)
+@pytest.mark.parametrize("is_image", [True, False])
+def test_a_frame_file_sim_did_not_write_stops_the_export(
+    tmp_path, capsys, name, is_image
+):
+    out = tmp_path / "frames"
+    out.mkdir()
+    foreign = out / name
+    if is_image:
+        Image.new("RGB", (2, 2)).save(foreign)
+    else:
+        foreign.write_text("keep")
+    before = foreign.read_bytes()
+    argv = ["sim", "--out", str(out), "--scale", "1", "--seconds", "1"]
+    assert main(argv) == 2
+    assert [p.name for p in out.iterdir()] == [name]
+    assert foreign.read_bytes() == before
+    err = capsys.readouterr().err
+    assert name in err and "not written by matrixd sim" in err
+
+
+def test_a_refused_export_keeps_the_earlier_frames(tmp_path):
+    out = tmp_path / "frames"
+    argv = ["sim", "--out", str(out), "--scale", "1", "--fps", "5"]
+    assert main([*argv, "--seconds", "2"]) == 0
+    (out / "frame_00050.png").write_text("keep")
+    before = {p.name: p.read_bytes() for p in out.iterdir()}
+    assert main([*argv, "--seconds", "0.8"]) == 2
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == before
+
+
+@pytest.mark.parametrize("scale", ["419", "100000000", "1" + "0" * 30])
+@pytest.mark.parametrize("to_png", [True, False])
+def test_an_unsupported_scale_is_a_usage_error(
+    tmp_path, capsys, fake_tk, scale, to_png
+):
+    out = tmp_path / "frames"
+    argv = ["sim", "--scale", scale, "--seconds", "1"]
+    if to_png:
+        argv += ["--out", str(out)]
+    with pytest.raises(SystemExit) as exc:
+        main(argv)
+    assert exc.value.code == 2
+    assert "largest scale for this panel is 418" in capsys.readouterr().err
+    assert not out.exists()
+    assert fake_tk.roots == []
+
+
+def test_the_largest_scale_is_accepted(fake_tk, clock):
+    fake_tk.frames = 1
+    assert main(["sim", "--scale", "418"], clock=clock) == 0
+    [root] = fake_tk.roots
+    assert [image.size for image in root.shown] == [(32 * 418, 16 * 418)]
