@@ -297,14 +297,31 @@ class NflNext(Screen):
             yield self.page_seconds, items
 
     def _standings(self, ctx: Context, standings: dict):
+        for key, title in (
+            ("record", ""),
+            ("division_record", "DIV REC"),
+            ("games_behind", "GB"),
+            ("point_differential", "+/-"),
+        ):
+            rows = []
+            for team in standings.get("teams", []):
+                abbr = team.get("abbr")
+                value = team.get(key)
+                if key == "record":
+                    value = _record(value)
+                if abbr and value:
+                    rows.append((abbr, value, team_color(team, self.team, self.color)))
+            if not rows:
+                continue
+            if title:
+                font = NORMAL if text_width(title, NORMAL) <= ctx.width else TINY
+                if text_width(title, font) <= ctx.width and font.height <= ctx.height:
+                    y = (ctx.height - font.height) // 2
+                    yield self.page_seconds, [(ctx.width // 2, y, title, font, WHITE, "center")]
+            yield from self._scroll_standings(ctx, rows)
+
+    def _scroll_standings(self, ctx: Context, rows):
         """The division, two rows in view, scrolling up once, 1 px at a time."""
-        rows = [
-            (abbr, record, team_color(team, self.team, self.color))
-            for team in standings.get("teams", [])
-            if (abbr := team.get("abbr")) and (record := _record(team.get("record")))
-        ]
-        if not rows:
-            return
         distance = max(0, len(rows) - 2) * _ROW_PITCH
         for offset in range(distance + 1):
             yield (

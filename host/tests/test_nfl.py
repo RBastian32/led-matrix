@@ -352,12 +352,44 @@ def test_standings_sorts_the_favorites_division(providers):
         "losses": 7,
         "ties": 0,
         "record": "4-7",
+        "division_record": None,
+        "games_behind": None,
+        "point_differential": None,
         "streak": "W1",
         "color": None,
         "alt_color": None,
     }
     assert value["records"]["BUF"] == "10-1"  # every team, for opponents
     assert value["teams"][0]["streak"] is None
+
+
+def test_standings_reads_optional_detail_stats(espn, providers):
+    division = espn.data["nfl_standings"]["children"][1]["children"][0]
+    division["standings"]["entries"][0]["stats"] += [
+        {"name": "divisionRecord", "value": 0.0, "displayValue": "2-1-1"},
+        {"name": "gamesBehind", "value": 0.0, "displayValue": "-"},
+        {"name": "pointDifferential", "value": 108.0, "displayValue": "+108"},
+    ]
+    division["standings"]["entries"][1]["stats"] += [
+        {"name": "divisionRecord", "value": 0.0},
+        {"name": "gamesBehind", "value": 2.5, "displayValue": "2.5"},
+        {"name": "pointDifferential", "value": -132.0, "displayValue": "-132"},
+    ]
+    division["standings"]["entries"][2]["stats"] += [
+        {"name": "divisionRecord", "displayValue": "unknown"},
+        {"name": "gamesBehind", "displayValue": {}},
+        {"name": "pointDifferential", "value": 0.0, "displayValue": "0"},
+    ]
+    teams = read(providers, "nfl_standings")["teams"]
+    assert [
+        (team["abbr"], team["division_record"], team["games_behind"], team["point_differential"])
+        for team in teams
+    ] == [
+        ("NYG", "2-1-1", "-", "+108"),
+        ("WSH", None, "2.5", "-132"),
+        ("DAL", None, None, "0"),
+        ("PHI", None, None, None),
+    ]
 
 
 def test_standings_finds_the_division_from_the_data(clock, espn):
@@ -853,6 +885,75 @@ def test_standings_scroll_up_one_pixel_at_a_time(context):
         )
     last = screen.render(replace(ctx, elapsed=screen.seconds(ctx) - 0.1))
     assert last.tobytes() == frames[-1].tobytes()
+
+
+def test_standings_detail_titles_and_scroll_frames(context):
+    ctx = replace(context, nfl_schedule_stale=True)
+    teams = ctx.nfl_standings["teams"]
+    screen = NflNext("PHI", color=GREEN)
+    start = screen.seconds(ctx)
+    sections = (
+        ("DIV REC", "division_record", ("2-1-1", "2-2-1", "2-2", "2-3")),
+        ("GB", "games_behind", ("-", "2", "2.5", "10.5")),
+        ("+/-", "point_differential", ("+108", "-132", "0", "-69")),
+    )
+    for _, key, values in sections:
+        for team, value in zip(teams, values, strict=True):
+            team[key] = value
+
+    def render(elapsed):
+        return screen.render(replace(ctx, elapsed=elapsed)).tobytes()
+
+    for title, _, values in sections:
+        expected = ctx.canvas()
+        font = TINY if title == "DIV REC" else NORMAL
+        assert text_width(title, font) <= ctx.width
+        assert all(char in font.glyphs for char in title)
+        text(expected, 16, (16 - font.height) // 2, title, font, WHITE, "center")
+        assert render(start) == expected.tobytes()
+        start += 4
+        for offset in range(19):
+            expected = ctx.canvas()
+            for i, (team, value) in enumerate(zip(teams, values, strict=True)):
+                abbr = team["abbr"]
+                assert ctx.width - text_width(abbr, TINY) - text_width(value, TINY) >= 2
+                assert all(char in TINY.glyphs for char in value)
+                color = team_color(team, "PHI", GREEN)
+                y = 1 + i * 9 - offset
+                text(expected, 0, y, abbr, TINY, color)
+                text(expected, 31, y, value, TINY, color, "right")
+            elapsed = start if offset == 0 else start + 2 + (offset - 1) * 0.2
+            assert render(elapsed) == expected.tobytes(), (title, offset)
+        start += 2 + 17 * 0.2 + 2
+    assert screen.seconds(ctx) == pytest.approx(start)
+
+
+def test_standings_detail_omits_unavailable_stats_and_teams(context):
+    ctx = replace(context, nfl_schedule_stale=True)
+    screen = NflNext("PHI")
+    records_duration = screen.seconds(ctx)
+    nyg, wsh, dal, phi = ctx.nfl_standings["teams"]
+    wsh["games_behind"] = None
+    dal["point_differential"] = None
+    nyg["games_behind"] = "-"
+    phi["games_behind"] = "3"
+    phi["record"] = None  # A detail can be present without an overall record.
+    records_duration -= 9 * 0.2  # One fewer record row to scroll.
+
+    expected = ctx.canvas()
+    text(expected, 16, 4, "GB", NORMAL, WHITE, "center")
+    assert screen.render(replace(ctx, elapsed=records_duration)).tobytes() == (
+        expected.tobytes()
+    )
+
+    expected = ctx.canvas()
+    for y, team in ((1, nyg), (10, phi)):
+        text(expected, 0, y, team["abbr"], TINY, team_color(team))
+        text(expected, 31, y, team["games_behind"], TINY, team_color(team), "right")
+    assert screen.render(replace(ctx, elapsed=records_duration + 4)).tobytes() == (
+        expected.tobytes()
+    )
+    assert screen.seconds(ctx) == pytest.approx(records_duration + 4 + 2)
 
 
 @pytest.mark.parametrize("team", ["DAL", "dal"])

@@ -272,12 +272,17 @@ def _groups(node):
         yield from _groups(child)
 
 
+def _display_stat(stats: dict, name: str, pattern: str) -> str | None:
+    value = _text(stats.get(name, {}).get("displayValue"))
+    return value if value and re.fullmatch(pattern, value) else None
+
+
 class StandingsProvider(_EspnProvider):
     """fetch() -> {"division": str, "teams": [...], "records": {abbr: record}}.
 
     teams is the favorite's division in place order, each with abbr, wins,
-    losses, ties, record, streak, color and alt_color. records has every team, for
-    opponents.
+    losses, ties, record, division_record, games_behind, point_differential,
+    streak, color and alt_color. records has every team, for opponents.
     """
 
     def __init__(self, team: str, colors: dict, **kwargs):
@@ -308,14 +313,20 @@ class StandingsProvider(_EspnProvider):
                 record = _text(stats.get("overall", {}).get("displayValue"))
                 if record:
                     value["records"][abbr] = record
-                streak = _text(stats.get("streak", {}).get("displayValue"))
                 team = {
                     "abbr": abbr,
                     **{key: _int(stats.get(key)) for key in ("wins", "losses", "ties")},
                     "record": record,
-                    "streak": streak
-                    if streak and re.fullmatch(r"[WLT][0-9]{1,2}", streak)
-                    else None,
+                    "division_record": _display_stat(
+                        stats, "divisionRecord", r"[0-9](?:-[0-9]){1,2}"
+                    ),
+                    "games_behind": _display_stat(
+                        stats, "gamesBehind", r"-|-?[0-9]{1,2}(?:\.[0-9])?"
+                    ),
+                    "point_differential": _display_stat(
+                        stats, "pointDifferential", r"[+-]?[0-9]{1,4}"
+                    ),
+                    "streak": _display_stat(stats, "streak", r"[WLT][0-9]{1,2}"),
                     "color": None,
                     "alt_color": None,
                 }
