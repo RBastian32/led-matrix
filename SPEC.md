@@ -5,6 +5,8 @@
 > Values marked **[MEASURE]** or **[OWNER]** are unknown at spec time and must live in a config file, never hard-coded.
 >
 > **Revision 2026-11-25:** the panel is an Adafruit #420 (32×16, 6 mm pitch, 1:8 scan), not the 64×32 panel this spec first assumed. Sizes, scan, protocol and enclosure numbers below are updated. The screen layouts (§4.6 fallback, §5.6) were designed for 64×32 and are marked **[REDESIGN 32×16]**: each one is redesigned with the owner in its own milestone. Do not invent layouts ahead of that.
+>
+> **Revision 2026-11-26:** from the owner's enclosure test fits: the electronics stay on a removable breadboard (BOJACK 400-tie), so the perfboard carrier (§3.5, M2.5) is deferred and optional; bezel lip 1 mm; insert holes 4.2 mm; 50 mm behind the panel. Where §6 still describes the perfboard carrier, the breadboard replaces it. The working enclosure prototype is outside this repo; M7 starts from it.
 
 ---
 
@@ -126,7 +128,9 @@ If the panel is already wired differently on the breadboard, agents must **not**
 - Most panels accept 3.3 V logic. If you see random sparkles or shifted columns, first slow the PIO clock divider (`config.h: HUB75_CLK_DIV`). Only add a 74HCT245 if that doesn't fix it.
 - Keep the ribbon short (≤20 cm).
 
-### 3.5 Perfboard carrier (replaces the breadboard after M2)
+### 3.5 Perfboard carrier (DEFERRED, optional)
+**Deferred 2026-11-26:** the owner keeps the electronics on a breadboard in the enclosure. Do not write the layout unless the owner asks. Known risk: breadboard jumpers can work loose inside a case; revisit this section if the panel glitches.
+
 Breadboard jumpers come loose inside an enclosure, so once M2 works the electronics move to a soldered perfboard:
 - The RP2350 board plugs into **female headers**. Never solder the board directly to the carrier.
 - A **shrouded 2×8 HUB75 header** is wired to the GPIOs from `config.h`. Keep the data/CLK traces short, and route a GND wire alongside the signal wires.
@@ -322,11 +326,12 @@ screens = ["clock", "vitals", "local_ai", "weather", "countdowns", "nfl_next", "
 ## 6. Enclosure (OpenSCAD, parametric)
 
 ### 6.1 Design
-- **Front bezel** holds the panel face-forward. A lip of 3 mm overlaps the panel edge. Panel fit clearance is 0.3 mm per side.
+- **Front bezel** holds the panel face-forward. A lip of 1 mm overlaps the panel edge (a 3 mm lip covered the outer LEDs). Panel fit clearance is 0.3 mm per side.
 - **Optional pixel grid / diffuser** (`diffuser_grid = true`): an egg-crate grid matching `pitch`, depth 6 mm, wall 0.6 mm. It sits in front of the LEDs so each pixel looks crisp and square. An optional slot holds a 2–3 mm smoked acrylic sheet in front of the grid.
-- **Rear shell**: depth = panel thickness **[MEASURE]** + 30 mm, enough room for the panel's rear posts, power lead, ribbon, and board.
+- **Rear shell**: depth = panel thickness **[MEASURE]** + 50 mm (the electronics stack is about 40 mm), enough room for the panel's rear posts, power lead, ribbon, and board.
 - The panel mounts to the shell with its own rear M3 posts/magnet holes, using bosses at the panel's hole pattern **[MEASURE]**.
-- **Carrier tray**: standoffs on the inside back wall for the **perfboard carrier** (§3.5), not the bare board. Perfboard size and mounting holes are parameters **[MEASURE]**. If the perfboard has no holes, the owner drills them, or the tray uses printed edge clips instead. The standoffs are tall enough (≥5 mm) to clear solder joints underneath. Position the carrier so the RP2350 board, plugged into its socket, lines up its USB-C with a rear cutout (USB-C cutout 12×7 mm with chamfer, so a fat cable plug fits).
+- **Breadboard mount** (replaces the carrier tray): rails with retaining heads on the back cover for the removable breadboard. Tested fit: 81.82 mm rail gap for the measured 81.22 mm breadboard, 1.8 mm overlap per side.
+- **Carrier tray** (only if §3.5 is revived): standoffs on the inside back wall for the **perfboard carrier** (§3.5), not the bare board. Perfboard size and mounting holes are parameters **[MEASURE]**. If the perfboard has no holes, the owner drills them, or the tray uses printed edge clips instead. The standoffs are tall enough (≥5 mm) to clear solder joints underneath. Position the carrier so the RP2350 board, plugged into its socket, lines up its USB-C with a rear cutout (USB-C cutout 12×7 mm with chamfer, so a fat cable plug fits).
 - Rear cutouts: USB-C, DC barrel jack (hole Ø **[MEASURE]** for the jack bought, default 8 mm), and vent slots (top and bottom, for convection).
 - **Stand**: an integrated rear foot giving a 12° tilt back (`tilt_deg`), plus two keyhole slots for wall mounting.
 - **Split for printing**: if any part's footprint exceeds `bed_size - 10` (bed = 256 mm), split it into left/right halves with a tongue-and-groove seam, 2 alignment pin holes (Ø3 mm, for filament or dowels), and 2 M3 bolt tabs with heat-set inserts. The #420 panel (192 mm wide) probably fits unsplit; the bounding-box check decides, from the real outer dimensions.
@@ -336,7 +341,7 @@ screens = ["clock", "vitals", "local_ai", "weather", "countdowns", "nfl_next", "
 pitch = 6;              // Adafruit #420; panel_w = 32*pitch, panel_h = 16*pitch unless overridden
 panel_w = 32*pitch; panel_h = 16*pitch; panel_t = 12;   // Adafruit-listed 12 mm; [MEASURE] to confirm
 panel_hole_pattern = [...];                               // [MEASURE]
-wall = 2.4; lip = 3; clearance = 0.3;
+wall = 2.4; lip = 1; clearance = 0.3;
 diffuser_grid = true; grid_depth = 6; grid_wall = 0.6; acrylic_slot = 0; // 0 = none
 board_w = 51; board_h = 21;                    // RP2350 board, for positioning the USB-C cutout
 perf_w = 70; perf_h = 50; perf_t = 1.6;        // [MEASURE] perfboard carrier
@@ -347,7 +352,7 @@ socket_h = 8.5;                                // female header height (board si
 usb_cutout = [12,7]; jack_d = 8;
 tilt_deg = 12; bed_size = 256;
 // Heat-set inserts: owner's hardware. [OWNER] confirm from the insert packaging/datasheet.
-insert_d = 4.0;         // hole diameter for the owner's inserts (typical M3: 4.0–4.2)
+insert_d = 4.2;         // hole diameter, chosen by the owner from the printed coupon
 insert_depth = 5.5;     // insert length + 0.5 mm
 insert_boss_d = 8;      // boss OD, so there's ≥2 mm of plastic around the insert
 screw_d = 3.2;          // clearance hole for the screw
@@ -378,7 +383,7 @@ Work strictly in order. Each milestone ends with tests passing **and** reviewer 
 | M0 | Scaffold | Repo layout from §2 exists, firmware builds an empty UF2, `pip install -e host` works, CI script `./check.sh` runs firmware host-tests + pytest + ruff + `openscad` syntax check |
 | M1 | Panel lights up | Boot self-test shows bars/gradient. **HUMAN-VERIFY:** colors in the right order (fix with SWAP flags), no missing/duplicated rows (scan setting), orientation correct, no visible flicker |
 | M2 | USB frames | `matrixd send-test bars/grid/text` works; protocol unit tests (§4.4) pass; 30 FPS sustained for 60 s with 0 NAKs; fallback screen appears 5 s after the daemon stops; unplug/replug recovers in <3 s |
-| M2.5 | Perfboard carrier | `docs/perfboard_layout.md` written (§3.5). **HUMAN-VERIFY:** owner builds the carrier, passes the continuity checks, then reruns the M1 self-test and M2 30 FPS test on the carrier |
+| M2.5 | Perfboard carrier (deferred, optional) | `docs/perfboard_layout.md` written (§3.5). **HUMAN-VERIFY:** owner builds the carrier, passes the continuity checks, then reruns the M1 self-test and M2 30 FPS test on the carrier |
 | M3 | Render kit + sim | Fonts, widgets, `sim` mode (window or PNG). Golden-image tests for every widget |
 | M4 | Clock + vitals + local_ai | Screens render in sim and on the panel; missing NVML/Ollama degrade to "n/a" |
 | M5 | NFL | ESPN provider with fixtures for pre/in/post/red zone/overtime/no-games; `nfl_live`, `nfl_slate`, `nfl_next`; score-change takeover tested with a replayed fixture sequence. **HUMAN-VERIFY:** team colors readable |
