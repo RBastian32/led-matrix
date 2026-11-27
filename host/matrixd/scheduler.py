@@ -101,7 +101,7 @@ def build_entries(
         )
     }
     if team:
-        score = Entry("nfl_live", live, lambda ctx: 20, optional=("nfl_scoreboard",))
+        score = Entry("nfl_live", live, live.live_seconds, optional=("nfl_scoreboard",))
         built["nfl_live"] = replace(
             score,
             seconds=lambda ctx: 2 * live.page_seconds,

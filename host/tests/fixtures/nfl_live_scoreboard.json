@@ -1,0 +1,89 @@
+{
+  "events": [
+    {
+      "id": "401873083",
+      "date": "2026-11-27T20:00Z",
+      "shortName": "DEN @ PIT",
+      "status": {
+        "clock": 725.0,
+        "displayClock": "12:05",
+        "period": 1,
+        "type": {
+          "id": "2",
+          "name": "STATUS_IN_PROGRESS",
+          "state": "in",
+          "completed": false,
+          "description": "In Progress",
+          "detail": "12:05 - 1st Quarter",
+          "shortDetail": "12:05 - 1st"
+        }
+      },
+      "week": {
+        "number": 12
+      },
+      "competitions": [
+        {
+          "competitors": [
+            {
+              "id": "23",
+              "homeAway": "home",
+              "score": "0",
+              "team": {
+                "id": "23",
+                "abbreviation": "PIT",
+                "color": "000000",
+                "alternateColor": "ffb612"
+              }
+            },
+            {
+              "id": "7",
+              "homeAway": "away",
+              "score": "0",
+              "team": {
+                "id": "7",
+                "abbreviation": "DEN",
+                "color": "0a2343",
+                "alternateColor": "fc4c02"
+              }
+            }
+          ],
+          "situation": {
+            "lastPlay": {
+              "id": "401873083175",
+              "type": {
+                "id": "5",
+                "text": "Rush",
+                "abbreviation": "RUSH"
+              },
+              "text": " R.Dowdle left tackle to DEN 46 for 4 yards (A.Singleton; J.Jackson).",
+              "scoreValue": 0,
+              "statYardage": 4,
+              "start": {
+                "yardLine": 50,
+                "team": {
+                  "id": "23"
+                }
+              },
+              "end": {
+                "yardLine": 54,
+                "team": {
+                  "id": "23"
+                }
+              }
+            },
+            "down": 2,
+            "yardLine": 54,
+            "distance": 6,
+            "downDistanceText": "2nd & 6 at DEN 46",
+            "shortDownDistanceText": "2nd & 6",
+            "possessionText": "DEN 46",
+            "isRedZone": false,
+            "homeTimeouts": 3,
+            "awayTimeouts": 3,
+            "possession": "23"
+          }
+        }
+      ]
+    }
+  ]
+}

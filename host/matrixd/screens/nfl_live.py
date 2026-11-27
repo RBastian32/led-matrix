@@ -36,21 +36,21 @@ def _clock(game):
     return " ".join(part for part in (_period_label(game), clock) if part)
 
 
-def _draw_clock(canvas, label, y, inset):
-    width = canvas.width - 2 * inset
+def _draw_spaced_line(canvas, label, y, *, left, right, color=WHITE):
+    width = canvas.width - left - right
     if text_width(label, TINY) <= width:
-        _draw_line(canvas, label, y, left=inset, right=inset)
+        _draw_line(canvas, label, y, color, left=left, right=right)
         return
 
-    period, _, clock = label.partition(" ")
-    period_width = text_width(period, TINY)
-    clock_width = text_width(clock, TINY)
-    # Tighten the gap before the time so all digits fit inside the border.
-    gap = min(TINY.width, width - period_width - clock_width)
-    if clock and gap >= 0 and y + TINY.height < canvas.height:
-        left = canvas.width // 2 - (period_width + gap + clock_width) // 2
-        text(canvas, left, y, period, TINY, WHITE)
-        text(canvas, left + period_width + gap, y, clock, TINY, WHITE)
+    first, _, second = label.partition(" ")
+    first_width = text_width(first, TINY)
+    second_width = text_width(second, TINY)
+    # Tighten the gap between the two fields to fit the available columns.
+    gap = min(TINY.width, width - first_width - second_width)
+    if second and gap >= 0 and y + TINY.height < canvas.height:
+        x = left + width // 2 - (first_width + gap + second_width) // 2
+        text(canvas, x, y, first, TINY, color)
+        text(canvas, x + first_width + gap, y, second, TINY, color)
 
 
 def _down(game, width):
@@ -73,6 +73,33 @@ def _down(game, width):
 
 def _is_halftime(game):
     return "HALFTIME" in (game.get("detail") or "").upper()
+
+
+def _has_field_page(game):
+    return (
+        game.get("state") == "in"
+        and not _is_halftime(game)
+        and any(game.get(key) is not None for key in ("yard_text", "yard_line", "last_play"))
+    )
+
+
+def _draw_field_page(canvas, draw, game, inset):
+    if yard_text := game.get("yard_text"):
+        _draw_line(canvas, yard_text, 1, left=inset, right=inset)
+    if (yard_line := game.get("yard_line")) is not None and canvas.width >= 5:
+        start, end = 2, canvas.width - 3
+        draw.line((start, 7, end, 7), fill=(0, 80, 0))
+        # ESPN measures from the possessing team's own goal (left).
+        draw.point((start + round((end - start) * yard_line / 100), 7), fill=WHITE)
+    if play := game.get("last_play"):
+        kind = play["kind"]
+        width = canvas.width - 2 * inset
+        if (yards := play.get("yards")) is not None:
+            for label in (f"{kind} {yards:+d}", f"{kind}{yards:+d}"):
+                if text_width(label, TINY) <= width:
+                    kind = label
+                    break
+        _draw_line(canvas, kind, 9, left=inset, right=inset)
 
 
 _IDENTITY = ("id", "kickoff")
@@ -166,28 +193,42 @@ class NflLive(Screen):
         game = ctx.nfl_final or self.live_game(ctx)
         return self.render_game(ctx, game) if game else ctx.canvas()
 
+    def live_seconds(self, ctx: Context) -> float:
+        game = self.live_game(ctx)
+        return max(20, 3 * self.page_seconds) if game and _has_field_page(game) else 20
+
     def render_game(self, ctx: Context, game: dict) -> Image.Image:
         canvas = ctx.canvas()
         draw = ImageDraw.Draw(canvas)
         final = game.get("state") == "post"
-        if final or int((ctx.elapsed + 1e-6) / self.page_seconds) % 2 == 0:
+        field_page = _has_field_page(game)
+        page = int((ctx.elapsed + 1e-6) / self.page_seconds) % (3 if field_page else 2)
+        inset = int(bool(game.get("red_zone")))
+        if final or page == 0:
             for side, y in (("away", 1), ("home", 8)):
                 team = game.get(side) or {}
                 label = f"{team.get('abbr') or '---'} {_score(team)}"
-                _draw_line(
-                    canvas,
-                    label,
-                    y,
-                    team_color(team, self.team, self.color),
-                    left=1 if final else 4,
-                    right=4 if final else 1,
-                )
+                color = team_color(team, self.team, self.color)
+                timeouts = game.get(f"{side}_timeouts") if not final else None
+                if timeouts:
+                    _draw_spaced_line(canvas, label, y, left=4, right=3, color=color)
+                    for dot in range(timeouts):
+                        draw.point(
+                            (ctx.width - 2, y + 3 - timeouts + 2 * dot), fill=WHITE
+                        )
+                else:
+                    _draw_line(
+                        canvas, label, y, color, left=1 if final else 4,
+                        right=4 if final else 1,
+                    )
                 if not final and game.get("possession") == side:
                     draw.point((2, y + 2), fill=WHITE)
             if final and ctx.width >= 5 and ctx.height >= 11:
                 text(canvas, ctx.width - 4, 6, "F", TINY, WHITE)
+        elif page == 2:
+            _draw_field_page(canvas, draw, game, inset)
         elif _is_halftime(game):
-            if game.get("red_zone") or text_width("HALFTIME", TINY) > ctx.width:
+            if inset or text_width("HALFTIME", TINY) > ctx.width:
                 font = (
                     NORMAL
                     if text_width("HALF", NORMAL) <= ctx.width - 2
@@ -198,10 +239,10 @@ class NflLive(Screen):
             else:
                 _draw_line(canvas, "HALFTIME", 5, left=0, right=0)
         else:
-            _draw_clock(canvas, _clock(game), 1, int(bool(game.get("red_zone"))))
+            _draw_spaced_line(canvas, _clock(game), 1, left=inset, right=inset)
             _draw_line(canvas, _down(game, ctx.width - 2), 8)
 
-        if not final and game.get("red_zone"):
+        if not final and inset:
             red = round(64 + 191 * (1 + math.cos(math.tau * ctx.elapsed)) / 2)
             draw.rectangle((0, 0, ctx.width - 1, ctx.height - 1), outline=(red, 0, 0))
         return canvas

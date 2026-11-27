@@ -1,7 +1,7 @@
 """The ESPN NFL providers (SPEC §5.4). No network.
 
-The nfl_*.json fixtures are real replies, recorded 2026-11-26 and trimmed. No
-game was live then, so the live states are derived from them here.
+The nfl_*.json fixtures are trimmed real replies. The live scoreboard was
+recorded 2026-11-27 at 14:06:42 Central (DEN @ PIT); the others on 2026-11-26.
 """
 
 import copy
@@ -32,6 +32,7 @@ from matrixd.scheduler import Entry, Rotation, build_entries
 from matrixd.screens import nfl_next
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
+from matrixd.screens.nfl_live import NflLive
 from matrixd.screens.nfl_next import NflNext, game_day_color, team_color
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -162,6 +163,64 @@ def test_scoreboard_live_game(espn, providers):
     assert game["red_zone"] is False
 
 
+def test_captured_live_scoreboard_reaches_the_panel(espn, providers):
+    espn.data["nfl_scoreboard"] = fixture("nfl_live_scoreboard")
+    scoreboard = read(providers, "nfl_scoreboard")
+    [game] = scoreboard["games"]
+    assert (game["away"]["abbr"], game["home"]["abbr"]) == ("DEN", "PIT")
+    assert game["possession"] == "home"
+    assert (game["away_timeouts"], game["home_timeouts"]) == (3, 3)
+    assert game["yard_text"] == "DEN 46"
+    assert game["yard_line"] == 54
+    assert game["last_play"] == {"kind": "RUN", "yards": 4}
+    ctx = Context(32, 16, game["kickoff"], 10, nfl_scoreboard=scoreboard)
+    frame = NflLive("PIT").render(ctx)
+    expected = ctx.canvas()
+    text(expected, 16, 1, "DEN 46", TINY, WHITE, "center")
+    text(expected, 16, 9, "RUN +4", TINY, WHITE, "center")
+    assert frame.crop((0, 0, 32, 6)).tobytes() == expected.crop((0, 0, 32, 6)).tobytes()
+    assert frame.crop((0, 9, 32, 16)).tobytes() == expected.crop((0, 9, 32, 16)).tobytes()
+    assert frame.getpixel((17, 7)) == WHITE
+
+
+@pytest.mark.parametrize(
+    ("situation", "expected"),
+    [
+        ({}, (None, None, None, None, None)),
+        (
+            {"awayTimeouts": 0, "yardLine": 0, "lastPlay": {"type": {"text": "Sack"}}},
+            (0, None, None, 0, {"kind": "SACK", "yards": None}),
+        ),
+        (
+            {
+                "awayTimeouts": False,
+                "homeTimeouts": 4,
+                "yardLine": 101,
+                "possessionText": "unknown",
+                "lastPlay": {"statYardage": 6},
+            },
+            (None, None, None, None, None),
+        ),
+        (
+            {
+                "homeTimeouts": "2",
+                "awayTimeouts": -1,
+                "possessionText": "50",
+                "yardLine": 50.5,
+                "lastPlay": {"type": {"abbreviation": "PUNT"}, "statYardage": "bad"},
+            },
+            (None, 2, "50", None, {"kind": "PUNT", "yards": None}),
+        ),
+    ],
+)
+def test_scoreboard_live_detail_fields_are_independent(espn, providers, situation, expected):
+    item = event(fixture("nfl_live_scoreboard"), "DEN @ PIT")
+    item["competitions"][0]["situation"] = situation
+    [game] = scoreboard_games(espn, providers, item)
+    keys = ("away_timeouts", "home_timeouts", "yard_text", "yard_line", "last_play")
+    assert tuple(game[key] for key in keys) == expected
+
+
 def test_scoreboard_red_zone(espn, providers):
     item = live_event(possession="6", isRedZone=True)
     [game] = scoreboard_games(espn, providers, item)
@@ -213,6 +272,11 @@ def test_scoreboard_event_with_every_field_missing(espn, providers):
         "possession": None,
         "down_distance": None,
         "red_zone": False,
+        "home_timeouts": None,
+        "away_timeouts": None,
+        "yard_text": None,
+        "yard_line": None,
+        "last_play": None,
     }
 
 
