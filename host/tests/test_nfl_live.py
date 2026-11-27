@@ -1139,15 +1139,14 @@ def test_the_final_of_another_matchup_is_not_taken():
 
 
 def test_a_recovery_after_the_stale_check_leaves_the_cache_stale():
-    rotation, provider = _scoring_rotation()
-    cached = _scored(0, 0)
+    rotation, _ = _scoring_rotation()
 
     class RecoversAfterTheCheck:
         """The next look at `stale` after a read still says so, then it is over."""
 
         down = False
         recovering = False
-        game = cached
+        game = _scored(0, 0)
 
         def fetch(self):
             self.recovering = self.down

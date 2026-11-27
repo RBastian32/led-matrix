@@ -170,8 +170,6 @@ class Rotation:
         self._slate_turn = False
         self._game: dict | None = None  # identity() of the live game
         self._final: tuple[dict, float] | None = None
-        # The final as this frame's fresh data has it, with nothing from the cache.
-        self._final_read: dict | None = None
         self._scores = ScoreWatch(self._live.team) if self._live else None
         # The favorite's colour, as the game last watched has it.
         self._color = self._live and favorite_color(self._live.team, self._live.color)
@@ -203,7 +201,7 @@ class Rotation:
         if self._game:
             base = self._named(base)
         live = self._live.live_game(base) if self._live else None
-        self._track_final(base, live, elapsed)
+        final = self._track_final(base, live, elapsed)
         league = live_games(base) if not live else []
         finishing = None if live else self._featured_final_flash(base, elapsed)
         entries, slate = self._turns(live, league)
@@ -214,7 +212,8 @@ class Rotation:
             self._active_entries = entries
             self._index, self._since = 0, None
             self._slate_turn = slate is not None and not featuring
-        if celebration := self._celebrate(base, live, elapsed):
+        # The final too: the winning score can arrive as the game ends.
+        if celebration := self._celebrate(base, live or final, elapsed):
             self._clear_featured()
             return celebration
         if finishing is not None:
@@ -400,12 +399,10 @@ class Rotation:
         return replace(ctx, nfl_scoreboard=ctx.nfl_scoreboard | {"games": games})
 
     def _celebrate(
-        self, ctx: Context, live: dict | None, elapsed: float
+        self, ctx: Context, game: dict | None, elapsed: float
     ) -> Image.Image | None:
         """The celebration's frame, while one is on."""
         if self._scores:
-            # The final too: the winning score can arrive as the game ends.
-            game = live or self._final_read
             kinds = self._scores.update(None if ctx.nfl_scoreboard_stale else game)
             self._waiting += [(kind, self._scores.opponent) for kind in kinds]
             if game:
@@ -440,30 +437,36 @@ class Rotation:
             return start <= now.time() < end
         return now.time() >= start or now.time() < end  # across midnight
 
-    def _track_final(self, ctx: Context, live: dict | None, elapsed: float) -> None:
+    def _track_final(
+        self, ctx: Context, live: dict | None, elapsed: float
+    ) -> dict | None:
+        """Keeps the final to show, and returns it as this frame's data has it.
+
+        The kept one can have scores from earlier reads, which are not news.
+        """
         if self._final and elapsed >= self._final[1]:
             self._final = self._game = None
-        self._final_read = None
         if live:
             self._game = identity(live, self._game)
             self._final = None
         elif self._game is not None and not ctx.nfl_scoreboard_stale:
             # Every fresh read: the final score can still change.
-            finals = [
-                game
-                for game in self._live.favorite_games(ctx)
-                if game.get("state") == "post" and same_game(self._game, game)
-            ]
-            if finals:
-                # The tracked id beats a compatible final listed before it.
-                game = min(
-                    finals,
-                    key=lambda g: not (g.get("id") and g["id"] == self._game["id"]),
-                )
+            # The tracked id beats a compatible final listed before it.
+            game = min(
+                (
+                    game
+                    for game in self._live.favorite_games(ctx)
+                    if game.get("state") == "post" and same_game(self._game, game)
+                ),
+                key=lambda g: not (g.get("id") and g["id"] == self._game["id"]),
+                default=None,
+            )
+            if game:
                 self._game = identity(game, self._game)
                 last, expires = self._final or (game, elapsed + 30 * 60)
                 self._final = keep_scores(game, last), expires
-                self._final_read = game
+                return game
+        return None
 
     def freeze(self) -> None:
         """Reads every provider once more, and keeps those readings from now on."""
