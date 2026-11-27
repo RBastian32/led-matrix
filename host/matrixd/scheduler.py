@@ -13,11 +13,18 @@ from PIL import Image
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
 from matrixd.screens.local_ai import LocalAi
+from matrixd.screens.nfl_next import PAGE_SECONDS as NFL_PAGE_SECONDS
+from matrixd.screens.nfl_next import NflNext
 from matrixd.screens.vitals import PAGE_SECONDS, Vitals
 
-DEFAULT_SCREENS = ("clock", "vitals", "local_ai")
+DEFAULT_SCREENS = ("clock", "vitals", "local_ai", "nfl_next")
 # Seconds; config.example.toml [rotation.durations] overrides them.
-DEFAULT_DURATIONS = {"clock": 10, "vitals_page": PAGE_SECONDS, "local_ai": 8}
+DEFAULT_DURATIONS = {
+    "clock": 10,
+    "vitals_page": PAGE_SECONDS,
+    "local_ai": 8,
+    "nfl_next_page": NFL_PAGE_SECONDS,
+}
 
 
 @dataclass
@@ -25,19 +32,40 @@ class Entry:
     name: str
     screen: Screen
     seconds: Callable[[Context], float]  # how long its turn lasts
-    needs: tuple[str, ...] = ()  # the providers it reads
+    needs: tuple[str, ...] = ()  # providers whose failures skip the screen
+    optional: tuple[str, ...] = ()  # providers whose data can be omitted
 
 
 def build_entries(
-    names, durations: dict, vram_total_gb: float, log: Callable[[str], None]
+    names,
+    durations: dict,
+    vram_total_gb: float,
+    log: Callable[[str], None],
+    *,
+    nfl_team: str = "",
 ) -> list[Entry]:
     """The entries for `names`, in order; a name with no screen is left out."""
     durations = DEFAULT_DURATIONS | durations
     vitals = Vitals(durations["vitals_page"])
+    team = nfl_team.upper()
+    nfl_next = NflNext(team, durations["nfl_next_page"])
     built = {
         entry.name: entry
         for entry in (
-            Entry("clock", Clock(), lambda ctx: durations["clock"]),
+            Entry(
+                "clock",
+                Clock(team),
+                lambda ctx: durations["clock"],
+                optional=("nfl_schedule",) if team == "PHI" else (),
+            ),
+            Entry(
+                "nfl_next",
+                nfl_next,
+                nfl_next.seconds,
+                optional=("nfl_scoreboard", "nfl_schedule", "nfl_standings")
+                if team
+                else (),
+            ),
             Entry(
                 "vitals",
                 vitals,
@@ -76,7 +104,7 @@ class Rotation:
     ):
         self.entries = entries
         # Only the providers that a screen reads are polled.
-        needed = {name for entry in entries for name in entry.needs}
+        needed = {name for entry in entries for name in (*entry.needs, *entry.optional)}
         self.providers = {n: p for n, p in providers.items() if n in needed}
         self.size = (width, height)
         self._now = now

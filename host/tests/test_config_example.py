@@ -25,7 +25,7 @@ EXPECTED = {
             "nfl_next",
             "agent_loop",
         ],
-        "durations": {"clock": 10, "vitals_page": 5, "local_ai": 8},
+        "durations": {"clock": 10, "vitals_page": 5, "local_ai": 8, "nfl_next_page": 4},
     },
 }
 

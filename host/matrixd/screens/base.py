@@ -12,6 +12,8 @@ from PIL import Image
 
 from matrixd.render.canvas import new_canvas
 
+# Fixed abbreviations, independent of the system locale.
+DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 WHITE = (255, 255, 255)
 CYAN = (0, 255, 255)
 RAMP = ((0, 255, 0), (255, 200, 0), (255, 0, 0))

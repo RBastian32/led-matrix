@@ -1,7 +1,7 @@
 """'matrixd run' and the sim rotation, with a fake board, clock and providers."""
 
 import itertools
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from matrixd import protocol
@@ -447,3 +447,33 @@ def test_a_favorite_team_that_is_not_a_string_is_a_bad_config(tmp_path):
     path = write_config(tmp_path, top="favorites = { nfl_team = 5 }")
     with pytest.raises(ValueError, match="nfl_team"):
         load_settings(path)
+
+
+def test_nfl_next_in_run_and_sim(run, providers, tmp_path, clock, now):
+    kickoff = START.astimezone(UTC) + timedelta(days=3, minutes=5)
+    providers["nfl_schedule"] = FakeProvider(
+        {
+            "record": "8-3",
+            "next": {
+                "kickoff": kickoff,
+                "home": {"abbr": "PHI", "record": "8-3"},
+                "away": {"abbr": "CHI", "record": "7-4"},
+            },
+        }
+    )
+    providers["nfl_standings"] = FakeProvider({})
+    providers["nfl_standings"].error = OSError("offline")
+    config = write_config(
+        tmp_path,
+        'screens = ["nfl_next", "clock"]\n[rotation.durations]\nnfl_next_page = 1\n',
+        top='favorites = { nfl_team = "phi" }',
+    )
+    assert run(3, "--config", config) == 0
+    out = tmp_path / "nfl_frames"
+    argv = ["--config", config, "--out", str(out), "--scale", "1", "--seconds", "3"]
+    assert sim(argv, clock, now, providers) == 0
+    frames = exported(out)
+    assert frames[0] == run.frame_at(0)
+    assert frames[10] == run.frame_at(1)
+    assert frames[0] != frames[10]
+    assert frames[20] != frames[10]

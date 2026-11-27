@@ -197,7 +197,11 @@ def build_rotation(
             **nfl_providers(settings["nfl_team"]),
         }
     entries = build_entries(
-        settings["screens"], settings["durations"], settings["vram_total_gb"], _log
+        settings["screens"],
+        settings["durations"],
+        settings["vram_total_gb"],
+        _log,
+        nfl_team=settings["nfl_team"],
     )
     return Rotation(entries, providers, width, height, now, _log)
 

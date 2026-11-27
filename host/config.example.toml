@@ -38,3 +38,4 @@ screens = ["clock", "vitals", "local_ai", "weather", "countdowns", "nfl_next", "
 clock = 10
 vitals_page = 5              # vitals has two pages with a GPU, else one
 local_ai = 8
+nfl_next_page = 4            # seconds per NFL text page

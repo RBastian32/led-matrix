@@ -7,7 +7,8 @@ game was live then, so the live states are derived from them here.
 import copy
 import io
 import json
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,9 @@ from matrixd.providers.nfl import (
 )
 from matrixd.render.color import ensure_visible
 from matrixd.scheduler import Entry, Rotation
-from matrixd.screens.base import Screen
+from matrixd.screens.base import Context, Screen
+from matrixd.screens.clock import Clock
+from matrixd.screens.nfl_next import NflNext
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 NAMES = ("nfl_scoreboard", "nfl_schedule", "nfl_standings")
@@ -555,3 +558,72 @@ def test_without_a_favorite_only_the_scoreboard_is_read(clock, espn, team):
 def test_favorite_is_not_case_sensitive(clock, espn):
     providers = nfl_providers("phi", urlopen=espn, clock=clock, submit=inline)
     assert providers["nfl_standings"].fetch()["division"] == "NFC East"
+
+
+# -- everyday Eagles screen -----------------------------------------------
+
+EASTERN = timezone(timedelta(hours=-5))
+START = datetime(2026, 11, 27, 21, 5, tzinfo=EASTERN)
+
+
+@pytest.fixture
+def context(providers):
+    values = {name: p.fetch() for name, p in providers.items()}
+    return Context(32, 16, START, **values)
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "name"),
+    [
+        (0, "countdown"),
+        (4, "kickoff"),
+        (8, "last"),
+        (12, "east_top"),
+        (14, "east_middle"),
+        (16, "east_bottom"),
+    ],
+)
+def test_pages(context, elapsed, name, golden):
+    golden(NflNext("PHI").render(replace(context, elapsed=elapsed)), f"nfl_{name}")
+
+
+def test_bye_and_missing_data(context, golden):
+    schedule = context.nfl_schedule | {"next": None, "bye_week": 10}
+    bye = replace(context, nfl_schedule=schedule)
+    screen = NflNext("PHI", page_seconds=2)
+    assert screen.seconds(bye) == 8
+    golden(screen.render(bye), "nfl_bye")
+    assert not screen.is_relevant(
+        replace(bye, nfl_schedule_stale=True, nfl_standings_stale=True)
+    )
+    assert screen.seconds(replace(context, nfl_schedule_stale=True)) == 6
+
+
+def test_game_day_is_local_and_continues_after_final(context, golden):
+    kickoff = context.nfl_schedule["next"]["kickoff"].astimezone(EASTERN)
+    morning = replace(context, now=kickoff.replace(hour=0, minute=0, second=30))
+    golden(Clock("PHI").render(morning), "clock_eagles_game_day")
+    golden(NflNext("PHI").render(morning), "nfl_game_day")
+    final = replace(morning, nfl_schedule={"last": context.nfl_schedule["next"]})
+    assert (
+        Clock("PHI").render(final).tobytes() == Clock("PHI").render(morning).tobytes()
+    )
+    previous = replace(morning, now=morning.now - timedelta(hours=1))
+    assert Clock("PHI").render(previous).tobytes() == Clock().render(previous).tobytes()
+    late = kickoff.replace(hour=20, minute=30).astimezone(UTC)
+    schedule = {"next": {"kickoff": late}}
+    assert late.date() != morning.now.date()
+    offline = replace(morning, nfl_schedule=schedule, nfl_schedule_stale=True)
+    assert (
+        Clock("PHI").render(offline).tobytes() == Clock("PHI").render(morning).tobytes()
+    )
+
+
+def test_long_records_and_kickoff_fit(context, golden):
+    game = context.nfl_schedule["next"]
+    game["home"]["record"] = "10-6-1"
+    game["away"]["record"] = "11-5-1"
+    game["kickoff"] = game["kickoff"].astimezone(EASTERN).replace(hour=10, minute=15)
+    context.nfl_schedule["record"] = "11-5-1"
+    frame = NflNext("PHI").render(replace(context, elapsed=4))
+    golden(frame, "nfl_long_records")
