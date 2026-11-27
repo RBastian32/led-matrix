@@ -409,6 +409,16 @@ def test_a_partial_reply_does_not_hide_the_other_colour(espn, providers):
     assert away["alt_color"] == ensure_visible("a5acaf")
 
 
+def test_an_explicit_white_scoreboard_colour_is_preserved(espn, providers):
+    for item in espn.data["nfl_scoreboard"]["events"]:
+        for competitor in item["competitions"][0]["competitors"]:
+            if competitor["team"]["abbreviation"] == "PHI":
+                competitor["team"]["color"] = "ffffff"
+    read(providers, "nfl_scoreboard")
+    away = read(providers, "nfl_schedule")["next"]["away"]
+    assert away["color"] == WHITE
+
+
 # -- screens ---------------------------------------------------------------
 
 

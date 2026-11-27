@@ -7,6 +7,7 @@ main list fails the read.
 
 import json
 import re
+import threading
 from datetime import UTC, datetime
 from operator import itemgetter
 
@@ -78,8 +79,8 @@ def _side(competitor: dict) -> dict:
         "id": _text(competitor.get("id")) or _text(team.get("id")),
         "abbr": _text(team.get("abbreviation")),
         "score": _int(competitor.get("score")),
-        "color": _colour(team.get("color")) or WHITE,
-        "alt_color": _colour(team.get("alternateColor")) or WHITE,
+        "color": _colour(team.get("color")),
+        "alt_color": _colour(team.get("alternateColor")),
         "record": _text(record),
     }
 
@@ -147,6 +148,7 @@ class _EspnProvider(Provider):
 
     poll_interval = IDLE_POLL_S
     retry_interval = LIVE_POLL_S
+    _colors_lock = threading.Lock()
 
     def __init__(self, colors: dict, *, urlopen=get, **kwargs):
         super().__init__(**kwargs)
@@ -159,6 +161,8 @@ class _EspnProvider(Provider):
 
     def _paint(self, team: dict) -> None:
         team.update(self._colors.get(team["abbr"], {}))
+        for key in ("color", "alt_color"):
+            team[key] = team[key] or WHITE
 
 
 class ScoreboardProvider(_EspnProvider):
@@ -178,10 +182,13 @@ class ScoreboardProvider(_EspnProvider):
                 seen = {
                     key: side[key]
                     for key in ("color", "alt_color")
-                    if side[key] != WHITE
+                    if side[key] is not None
                 }
-                if abbr := side["abbr"]:
-                    self._colors[abbr] = self._colors.get(abbr, {}) | seen
+                if (abbr := side["abbr"]) and seen:
+                    with self._colors_lock:
+                        self._colors[abbr] = self._colors.get(abbr, {}) | seen
+                for key in ("color", "alt_color"):
+                    side[key] = side[key] or WHITE
         live = any(game["state"] == "in" for game in games)
         self.poll_interval = LIVE_POLL_S if live else IDLE_POLL_S
         return {"games": games}
@@ -221,8 +228,9 @@ class ScheduleProvider(_EspnProvider):
                     played.append(game)
         team = _dict(data.get("team"))
         if color := _colour(team.get("color")):
-            known = self._colors.get(self._team, {})
-            self._colors[self._team] = {"color": color} | known
+            with self._colors_lock:
+                known = self._colors.get(self._team, {})
+                self._colors[self._team] = {"color": color} | known
         kickoff = itemgetter("kickoff")
         return {
             "next": min(upcoming, key=kickoff, default=None),
