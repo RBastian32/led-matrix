@@ -265,7 +265,7 @@ ESPN fields used (all optional; guard each one):
 - Each screen exposes `is_relevant(ctx) -> bool` and `priority(ctx) -> int`. Irrelevant screens are skipped; for example, `local_ai` is skipped when no model is loaded.
 - **Takeovers** (highest priority wins):
   1. `matrixctl say` message: scrolls once, then the rotation resumes.
-  2. **Favorite team score change**: 3-second celebration animation (team-color flashing border + "TD!" / "FG" / "SAFETY", inferred from score delta 6/7/8, 3, 2). Then the live screen.
+  2. **Favorite team score change**: celebration animation, inferred from score delta 6/7/8, 3, 2: a team-color flashing border + "TD!" (or the eagle), a kick through the goalposts + "GOOD!", or an end-zone tackle + "SAFETY +2". Then the live screen. An opponent score shows its abbreviation and new score on a red pulse, or after a sad eagle.
   3. **Favorite team game live**: rotation becomes `nfl_live 20s → clock 5s → vitals 5s`.
   4. `matrixctl pin <screen>`.
 - **Night mode**: between `quiet_hours.start`/`end`, brightness drops to `quiet_hours.brightness`, rotation is clock only, and NFL takeovers still work but without flashing.

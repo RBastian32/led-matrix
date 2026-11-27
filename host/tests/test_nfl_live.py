@@ -242,10 +242,8 @@ def test_score_celebration_replay(td):
         if kind:
             start = starts.get(kind, at) if at == 22 else at
             starts[kind] = start
-            assert (
-                frame.tobytes()
-                == Celebration(kind, 32, 16, OURS).draw(at - start).tobytes()
-            )
+            expected = Celebration(kind, 32, 16, OURS, opponent=("DAL", 7))
+            assert frame.tobytes() == expected.draw(at - start).tobytes()
         elif not stale:
             assert (
                 frame.tobytes()
@@ -257,13 +255,27 @@ def test_score_celebration_replay(td):
     ("kind", "at", "name"),
     [
         ("td", 0, "td"),
-        ("fg", 0, "fg"),
-        ("safety", 0, "safety"),
+        ("fg", 0.75, "fg_kick"),
+        ("fg", 2, "fg_good"),
+        ("safety", 0.5, "safety_run"),
+        ("safety", 1.2, "safety_tackle"),
+        ("safety", 2, "safety_points"),
         ("opponent", 0, "opponent"),
     ],
 )
 def test_celebration_golden(kind, at, name, golden):
-    golden(Celebration(kind, 32, 16, GREEN).draw(at), f"celebration_{name}")
+    celebration = Celebration(kind, 32, 16, GREEN, opponent=("DAL", 21))
+    golden(celebration.draw(at), f"celebration_{name}")
+
+
+@pytest.mark.parametrize(
+    ("at", "name"), [(0.75, "opponent_eagle"), (2, "opponent_eagle_score")]
+)
+def test_sad_eagle_golden(at, name, golden):
+    celebration = Celebration(
+        "opponent", 32, 16, GREEN, eagle=True, opponent=("DAL", 21)
+    )
+    golden(celebration.draw(at), f"celebration_{name}")
 
 
 @pytest.mark.parametrize(("at", "name"), [(0.6, "eagle"), (1.8, "marquee")])
@@ -304,6 +316,17 @@ def test_another_favorite_gets_celebrations_in_its_colour():
     frame = rotation.render(1)
     assert rotation.celebrating
     assert frame.tobytes() == Celebration("fg", 32, 16, colour).draw(0).tobytes()
+
+
+def test_the_opponent_is_named_when_a_read_lacks_its_abbreviation():
+    watch = ScoreWatch("PHI")
+    watch.update(_scored(0, 0))
+    nameless = _scored(0, 7) | {"home": {"score": 7}}
+    assert watch.update(nameless) == ["opponent"]
+    assert watch.opponent == ("DAL", 7)
+    # The favorite is still the favorite without its abbreviation.
+    nameless = _scored(3, 7) | {"away": {"score": 3}}
+    assert watch.update(nameless) == ["fg"]
 
 
 def _scored(away, home, **changes):
@@ -414,8 +437,9 @@ def test_both_teams_scoring_between_reads_celebrates_both():
     ]:
         frame = rotation.render(at)
         assert rotation.celebrating
-        assert frame.tobytes() == Celebration(kind, 32, 16, OURS).draw(since).tobytes()
-    rotation.render(1 + 2 * seconds)
+        expected = Celebration(kind, 32, 16, OURS, opponent=("DAL", 3))
+        assert frame.tobytes() == expected.draw(since).tobytes()
+    rotation.render(1 + seconds + Celebration("opponent", 32, 16).seconds)
     assert not rotation.celebrating
 
 
@@ -442,8 +466,10 @@ def test_no_flashing_in_quiet_hours(now, quiet, score, kind):
     provider.game = _scored(*score)
     frames = [rotation.render(1 + step / 4).tobytes() for step in range(5)]
     assert rotation.celebrating
-    assert (len(set(frames)) == 1) == quiet
-    assert frames[0] == Celebration(kind, 32, 16, OURS).draw(0).tobytes()
+    # The scenes move but never flash, so quiet hours leave them as they are.
+    assert (len(set(frames)) == 1) == (quiet and kind == "opponent")
+    expected = Celebration(kind, 32, 16, OURS, opponent=("DAL", 7))
+    assert frames == [expected.draw(step / 4, quiet).tobytes() for step in range(5)]
 
 
 @pytest.mark.parametrize(("configured", "animating"), [(10, 30), (30, 30), (60, 30)])

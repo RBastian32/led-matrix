@@ -234,7 +234,13 @@ class Rotation:
             if not self._waiting:
                 return None
             kind = self._waiting.pop(0)
-            celebration = Celebration(kind, *self.size, self._color, eagle=self.eagle)
+            celebration = Celebration(
+                kind,
+                *self.size,
+                self._color,
+                eagle=self.eagle,
+                opponent=self._scores.opponent,
+            )
             self._celebration = celebration, elapsed
         celebration, start = self._celebration
         # Then a fresh turn; after a walk-off, of the final score.

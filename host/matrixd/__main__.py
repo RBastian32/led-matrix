@@ -309,7 +309,14 @@ def frame_source(
         showcase = Showcase(width, height)
         return lambda frame, elapsed: pixels(showcase.draw(elapsed))
     if name in celebrations.KINDS:
-        preview = Celebration(name, width, height, color, eagle=eagle)
+        preview = Celebration(
+            name,
+            width,
+            height,
+            color,
+            eagle=eagle,
+            opponent=celebrations.PREVIEW_OPPONENT,
+        )
         return lambda frame, elapsed: pixels(preview.loop(elapsed))
     if name in PATTERNS:
         return lambda frame, elapsed: PATTERNS[name](width, height, frame)
@@ -376,7 +383,12 @@ def sim_command(
     if args.celebration:
         color = preview_color(settings)
         preview = Celebration(
-            args.celebration, width, height, color, eagle=settings["eagle"]
+            args.celebration,
+            width,
+            height,
+            color,
+            eagle=settings["eagle"],
+            opponent=celebrations.PREVIEW_OPPONENT,
         )
         render = preview.loop
         cycle_seconds = lambda: preview.seconds

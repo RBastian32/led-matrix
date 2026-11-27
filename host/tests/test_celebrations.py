@@ -1,0 +1,167 @@
+"""Frames of the field goal, safety and opponent-score celebrations."""
+
+import pytest
+from matrixd import protocol
+from matrixd.celebrations import PREVIEW_OPPONENT, Celebration
+from matrixd.render.canvas import new_canvas, pixels
+from matrixd.render.fonts import NORMAL, SMALL
+from matrixd.render.text import text, text_width
+from matrixd.screens.base import WHITE
+
+GREEN = (0, 200, 40)
+BLUE = (10, 90, 200)
+
+
+def frame(kind, at, color=GREEN, steady=False, **options):
+    return Celebration(kind, 32, 16, color, **options).draw(at, steady)
+
+
+def lines(*rows, canvas=None):
+    """`rows` of (y, label, font, colour), each centred."""
+    canvas = canvas or new_canvas(32, 16)
+    for y, label, font, color in rows:
+        assert text_width(label, font) <= 30  # nothing touches an edge
+        text(canvas, 16, y, label, font, color, "center")
+    return canvas
+
+
+def colors(image):
+    return set(image.get_flattened_data())
+
+
+def where(image, color):
+    return [
+        (x, y)
+        for y in range(image.height)
+        for x in range(image.width)
+        if image.getpixel((x, y)) == color
+    ]
+
+
+@pytest.mark.parametrize("color", [GREEN, BLUE])
+def test_field_goal_ends_with_good_in_the_teams_colour(color):
+    expected = lines((4, "GOOD!", NORMAL, color))
+    for at in (1.5, 2.9):
+        assert frame("fg", at, color).tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("color", [GREEN, BLUE])
+def test_safety_ends_with_safety_and_2_points(color):
+    expected = lines((1, "SAFETY", SMALL, color), (9, "+2", SMALL, WHITE))
+    for at in (1.5, 2.9):
+        assert frame("safety", at, color).tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("kind", ["fg", "safety"])
+def test_the_scenes_move_in_the_teams_colour_and_do_not_flash(kind):
+    celebration = Celebration(kind, 32, 16, GREEN)
+    assert celebration.seconds == 3
+    times = [0, 0.5, 1.0]
+    frames = [celebration.draw(at).tobytes() for at in times]
+    assert len(set(frames)) == len(times)
+    assert frames == [celebration.draw(at, steady=True).tobytes() for at in times]
+    for at in times:
+        assert GREEN in colors(celebration.draw(at))
+        assert BLUE in colors(frame(kind, at, BLUE))
+        assert GREEN not in colors(frame(kind, at, BLUE))
+
+
+def test_the_football_arcs_between_the_uprights():
+    ball = (200, 100, 30)
+    spots = [where(frame("fg", n / 30), ball) for n in range(45)]
+    assert all(spots)
+    tops = [min(y for _, y in spot) for spot in spots]
+    lefts = [min(x for x, _ in spot) for spot in spots]
+    assert lefts == sorted(lefts)
+    assert min(tops) < tops[-1] < tops[0]  # up, then coming down
+    # It ends above the crossbar (row 9), between the uprights (24 and 30).
+    assert all(24 < x < 30 and y < 9 for x, y in spots[-1])
+
+
+def test_the_tackler_reaches_the_carrier_in_the_end_zone():
+    start = where(frame("safety", 0), GREEN)
+    down = where(frame("safety", 1.4), GREEN)
+    assert min(x for x, _ in start) > 20
+    assert max(x for x, _ in down) < 11  # left of the goal line (column 11)
+    assert min(y for _, y in down) > min(y for _, y in start)  # on the ground
+
+
+@pytest.mark.parametrize(
+    "opponent", [("DAL", 7), ("WSH", 100), ("NYG", 59), ("OPP", 0)]
+)
+def test_opponent_pulse_shows_who_scored_and_the_new_score(opponent):
+    abbr, score = opponent
+    red = new_canvas(32, 16)
+    red.paste((128, 0, 0), (0, 0, 32, 16))
+    expected = lines(
+        (0, abbr, NORMAL, WHITE), (8, str(score), NORMAL, WHITE), canvas=red
+    )
+    assert frame("opponent", 0, opponent=opponent).tobytes() == expected.tobytes()
+    later = frame("opponent", 0.5, opponent=opponent)
+    assert later.getpixel((0, 0)) == (32, 0, 0)
+    assert where(later, WHITE) == where(expected, WHITE)
+    steady = frame("opponent", 0.5, steady=True, opponent=opponent)
+    assert steady.tobytes() == expected.tobytes()
+    assert Celebration("opponent", 32, 16, opponent=opponent).seconds == 1.5
+
+
+@pytest.mark.parametrize(
+    ("opponent", "label"), [((None, 7), "7"), (("DAL", None), "DAL")]
+)
+def test_what_is_missing_of_the_opponent_is_left_out(opponent, label):
+    red = new_canvas(32, 16)
+    red.paste((128, 0, 0), (0, 0, 32, 16))
+    expected = lines((4, label, NORMAL, WHITE), canvas=red)
+    assert frame("opponent", 0, opponent=opponent).tobytes() == expected.tobytes()
+
+
+def test_an_unknown_opponent_still_pulses():
+    assert colors(frame("opponent", 0)) == {(128, 0, 0)}
+
+
+def test_the_eagle_droops_in_dim_colours_instead_of_the_red_screen():
+    options = {"eagle": True, "opponent": ("DAL", 7)}
+    first, last = frame("opponent", 0, **options), frame("opponent", 1.4, **options)
+    for image in (first, last):
+        assert not any(r and not g and not b for r, g, b in colors(image))
+        assert all(max(pixel) <= 127 for pixel in colors(image))
+        assert (0, 100, 20) in colors(image)  # the team's colour, dimmed
+        assert image.getpixel((0, 0)) == (0, 0, 0)
+    # It sinks.
+    assert min(y for _, y in where(last, (0, 100, 20))) > min(
+        y for _, y in where(first, (0, 100, 20))
+    )
+
+
+def test_then_the_sad_eagle_shows_the_new_score():
+    celebration = Celebration(
+        "opponent", 32, 16, GREEN, eagle=True, opponent=("DAL", 21)
+    )
+    assert celebration.seconds == 3
+    expected = lines((0, "DAL", NORMAL, WHITE), (8, "21", NORMAL, WHITE))
+    for at in (1.5, 2.9):
+        assert celebration.draw(at).tobytes() == expected.tobytes()
+
+
+def test_the_preview_opponent_names_no_team():
+    assert PREVIEW_OPPONENT == ("OPP", 7)
+
+
+@pytest.mark.parametrize(
+    ("kind", "eagle"),
+    [("fg", False), ("safety", False), ("opponent", False), ("opponent", True)],
+)
+def test_send_test_plays_the_scene(kind, eagle, board, run, tmp_path):
+    config = tmp_path / "config.toml"
+    celebration = 'celebration = "eagle"' if eagle else ""
+    panel = "[panel]\nwidth = 32\nheight = 16\n"
+    config.write_text(
+        f'{panel}[favorites]\nnfl_team = "DAL"\ncolor = "00C828"\n{celebration}\n'
+    )
+    assert run("send-test", kind, "--config", str(config)) == 0
+    played = Celebration(
+        kind, 32, 16, (0, 200, 40), eagle=eagle, opponent=PREVIEW_OPPONENT
+    )
+    sent = board.payloads(protocol.TYPE_FRAME)
+    for at, payload in ((0, sent[0]), (played.seconds - 1 / 30, sent[-1])):
+        assert payload == protocol.pack_frame(pixels(played.draw(at)))

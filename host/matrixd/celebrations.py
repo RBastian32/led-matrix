@@ -18,6 +18,11 @@ _MARQUEE_SPEED = 40  # pixels per second
 _MARQUEE = ("FLY ", "EAGLES ", "FLY")
 _MARQUEE_WIDTH = text_width("".join(_MARQUEE), NORMAL)
 _FLASH_SECONDS = 1.5
+# A field goal, a safety and the sad eagle: the scene, then its result.
+_SCENE_SECONDS = 1.5
+_RESULT_SECONDS = 1.5
+# The opponent that previews show: no real team.
+PREVIEW_OPPONENT = ("OPP", 7)
 KINDS = ("td", "fg", "safety", "opponent")
 _BY_POINTS = {2: "safety", 3: "fg", 6: "td", 7: "td", 8: "td"}
 
@@ -51,6 +56,46 @@ _WINGS_DOWN = (
     "..SS...........",
 )
 _WING_SECONDS = 0.15
+# Head hanging, wings down.
+_SAD_EAGLE = (
+    "......GGGG.....",
+    "....GGGGGGWW...",
+    "...SGGGGGGWWW..",
+    "..SSSGGGG..WWY.",
+    "..SSSGGGG...YY.",
+    ".SSS.GGGG....Y.",
+    ".SS...GG.......",
+    "SS...Y..Y......",
+    "S...YY.YY......",
+)
+_TEAR = (0, 160, 255)
+
+# A football player, standing; turned on its side when down.
+_PLAYER = (".##.", ".##.", "####", "####", ".##.", ".##.", "#..#", "#..#")
+_PLAYER_DOWN = tuple("".join(row) for row in zip(*_PLAYER))
+_BALL = (200, 100, 30)
+_POSTS = (255, 200, 0)
+_FIELD = (0, 60, 0)
+_TACKLE_SECONDS = 1.0  # until the tackler reaches the carrier
+
+
+def _dim(color):
+    return tuple(c // 2 for c in color)
+
+
+def _sprite(draw, left, top, art, colors):
+    for row, dots in enumerate(art):
+        for column, dot in enumerate(dots):
+            if dot != ".":
+                draw.point((left + column, top + row), colors[dot])
+
+
+def _fit(canvas, label):
+    return NORMAL if text_width(label, NORMAL) <= canvas.width - 2 else SMALL
+
+
+def _centred(canvas, y, label, font, color):
+    text(canvas, canvas.width // 2, y, label, font, color, "center")
 
 
 def frame_rate(fps: int, animating: bool) -> int:
@@ -63,6 +108,8 @@ class ScoreWatch:
 
     def __init__(self, team: str):
         self.team = team
+        # The latest opponent score: (abbreviation or None, new score).
+        self.opponent: tuple[str | None, int | None] = (None, None)
         self._game: dict | None = None  # identity() of the game being watched
         self._scores: dict = {}  # side -> score
         self._after_td: set[str] = set()  # sides whose latest score was a touchdown
@@ -98,7 +145,11 @@ class ScoreWatch:
             kind = _BY_POINTS.get(points)
             # After a touchdown, +2 is the try, whenever it shows up.
             if seen and kind and not (points == 2 and side in self._after_td):
-                ours = team.get("abbr") == self.team
+                # An earlier read's abbreviation stands in for a missing one.
+                abbr = self._game[side]["abbr"]
+                ours = abbr == self.team
+                if not ours:
+                    self.opponent = (abbr, new)
                 found.append((not ours, kind if ours else "opponent"))
             if points == 6:  # 7 and 8 already include the try
                 self._after_td.add(side)
@@ -110,21 +161,39 @@ class ScoreWatch:
 class Celebration:
     """draw(t) -> the frame `t` seconds in; it is over after `seconds`.
 
-    A touchdown flashes like the other scores, or flies the eagle if `eagle`.
+    A field goal and a safety each play a scene. A touchdown flashes, or flies
+    the eagle if `eagle`. An opponent's score pulses red under who scored it,
+    or droops the eagle first if `eagle`.
     A steady frame does not pulse or flash, for quiet hours.
     """
 
-    def __init__(self, kind: str, width: int, height: int, color=WHITE, *, eagle=False):
-        """`color` is the favorite team's."""
+    def __init__(
+        self,
+        kind: str,
+        width: int,
+        height: int,
+        color=WHITE,
+        *,
+        eagle=False,
+        opponent: tuple[str | None, int | None] = (None, None),
+    ):
+        """`color` is the favorite team's.
+
+        `opponent` is the abbreviation and new score to show for kind
+        "opponent"; either can be None.
+        """
         self.kind = kind
         self.color = color
         self.size = (width, height)
+        self.opponent = opponent
         self._flies = eagle and kind == "td"
-        self.seconds = (
-            _EAGLE_SECONDS + (width + _MARQUEE_WIDTH) / _MARQUEE_SPEED
-            if self._flies
-            else _FLASH_SECONDS
-        )
+        self._mourns = eagle and kind == "opponent"
+        if self._flies:
+            self.seconds = _EAGLE_SECONDS + (width + _MARQUEE_WIDTH) / _MARQUEE_SPEED
+        elif self._mourns or kind in ("fg", "safety"):
+            self.seconds = _SCENE_SECONDS + _RESULT_SECONDS
+        else:
+            self.seconds = _FLASH_SECONDS
 
     def loop(self, elapsed: float) -> Image.Image:
         """draw(), starting over each time it ends: for previews."""
@@ -132,31 +201,96 @@ class Celebration:
 
     def draw(self, elapsed: float, steady: bool = False) -> Image.Image:
         canvas = new_canvas(*self.size)
+        # The margin absorbs float error in a time summed from frame periods.
+        in_scene = elapsed + 1e-6 < _SCENE_SECONDS
         if self._flies:
             if elapsed < _EAGLE_SECONDS:
                 self._eagle(canvas, elapsed)
             else:
                 self._scroll(canvas, elapsed - _EAGLE_SECONDS)
+        elif self.kind == "fg":
+            if in_scene:
+                self._kick(canvas, elapsed / _SCENE_SECONDS)
+            else:
+                top = (canvas.height - NORMAL.height) // 2
+                _centred(canvas, top, "GOOD!", _fit(canvas, "GOOD!"), self.color)
+        elif self.kind == "safety":
+            if in_scene:
+                self._tackle(canvas, elapsed)
+            else:
+                _centred(canvas, 1, "SAFETY", _fit(canvas, "SAFETY"), self.color)
+                _centred(canvas, 9, "+2", SMALL, WHITE)
+        elif self._mourns:
+            if in_scene:
+                self._droop(canvas, elapsed / _SCENE_SECONDS)
+            else:
+                self._opponent_score(canvas)
         elif self.kind == "opponent":
             # One calm pulse a second, never fully dark.
             phase = 0 if steady else elapsed
             red = round(32 + 96 * (1 + math.cos(math.tau * phase)) / 2)
             canvas.paste((red, 0, 0), (0, 0, *self.size))
+            self._opponent_score(canvas)
         else:
             self._flash(canvas, 0 if steady else elapsed)
         return canvas
+
+    def _opponent_score(self, canvas: Image.Image) -> None:
+        """The abbreviation above the score, leaving out what is unknown."""
+        rows = [str(value) for value in self.opponent if value is not None]
+        pitch = NORMAL.height + 1
+        top = (canvas.height - (len(rows) * pitch - 1)) // 2
+        for row, label in enumerate(rows):
+            _centred(canvas, top + row * pitch, label, _fit(canvas, label), WHITE)
+
+    def _kick(self, canvas: Image.Image, progress: float) -> None:
+        """The ball arcs from the kicker over the crossbar."""
+        draw = ImageDraw.Draw(canvas)
+        draw.line((0, 15, canvas.width - 1, 15), _FIELD)
+        for post in (24, 30):
+            draw.line((post, 0, post, 9), _POSTS)
+        draw.line((24, 9, 30, 9), _POSTS)
+        draw.line((27, 10, 27, 14), _POSTS)
+        _sprite(draw, 0, 7, _PLAYER, {"#": self.color})
+        x = round(5 + 22 * progress)
+        y = round(13 - 9 * progress - 24 * progress * (1 - progress))
+        draw.rectangle((x - 1, y, x + 1, y + 1), fill=_BALL)
+
+    def _tackle(self, canvas: Image.Image, elapsed: float) -> None:
+        """The favorite's tackler downs the ball carrier in the end zone."""
+        draw = ImageDraw.Draw(canvas)
+        draw.rectangle((0, 15, 10, 15), fill=_dim(self.color))  # the end zone
+        draw.line((11, 15, canvas.width - 1, 15), _FIELD)
+        draw.line((11, 5, 11, 15), WHITE)  # the goal line
+        carrier, tackler = {"#": SILVER}, {"#": self.color}
+        if elapsed < _TACKLE_SECONDS:
+            _sprite(draw, 3, 7, _PLAYER, carrier)
+            draw.rectangle((6, 10, 7, 11), fill=_BALL)
+            left = round(26 - 19 * elapsed / _TACKLE_SECONDS)
+            _sprite(draw, left, 7, _PLAYER, tackler)
+        else:
+            _sprite(draw, 0, 11, _PLAYER_DOWN, carrier)
+            _sprite(draw, 2, 8, _PLAYER_DOWN, tackler)
+            draw.rectangle((8, 13, 9, 14), fill=_BALL)
+
+    def _droop(self, canvas: Image.Image, progress: float) -> None:
+        """The eagle sinks, dim, and sheds a tear."""
+        draw = ImageDraw.Draw(canvas)
+        colors = _EAGLE_COLORS | {"G": self.color}
+        colors = {dot: _dim(color) for dot, color in colors.items()}
+        left = (canvas.width - len(_SAD_EAGLE[0])) // 2
+        top = 2 + round(3 * progress)
+        _sprite(draw, left, top, _SAD_EAGLE, colors)
+        fall = int(progress * 12) % 6
+        draw.point((left + 14, top + 3 + fall), _dim(_TEAR))
 
     def _eagle(self, canvas: Image.Image, elapsed: float) -> None:
         art = (_WINGS_UP, _WINGS_DOWN)[int(elapsed / _WING_SECONDS) % 2]
         width = len(art[0])
         left = round((canvas.width + width) * elapsed / _EAGLE_SECONDS) - width
         top = (canvas.height - len(art)) // 2
-        draw = ImageDraw.Draw(canvas)
         colors = _EAGLE_COLORS | {"G": self.color}
-        for row, dots in enumerate(art):
-            for column, dot in enumerate(dots):
-                if dot != ".":
-                    draw.point((left + column, top + row), colors[dot])
+        _sprite(ImageDraw.Draw(canvas), left, top, art, colors)
 
     def _scroll(self, canvas: Image.Image, elapsed: float) -> None:
         left = canvas.width - math.floor(elapsed * _MARQUEE_SPEED + 1e-6)
@@ -166,10 +300,9 @@ class Celebration:
             left += text_width(word, NORMAL) + 1
 
     def _flash(self, canvas: Image.Image, elapsed: float) -> None:
-        label = "TD!" if self.kind == "td" else self.kind.upper()
-        font = NORMAL if text_width(label, NORMAL) <= canvas.width - 2 else SMALL
+        font = _fit(canvas, "TD!")
         top = (canvas.height - font.height) // 2
-        text(canvas, canvas.width // 2, top, label, font, SILVER, "center")
+        _centred(canvas, top, "TD!", font, SILVER)
         if int(elapsed * 4 + 1e-6) % 2 == 0:
             ImageDraw.Draw(canvas).rectangle(
                 (0, 0, canvas.width - 1, canvas.height - 1), outline=self.color

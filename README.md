@@ -50,7 +50,11 @@ From `led-matrix/host`:
   `fg`, `safety` and `opponent`. The window repeats it until closed; `--out` and
   `send-test` play it once unless `--seconds` says otherwise. `td` is a "TD!"
   flash in the favorite's colour, or the flying eagle and its marquee with
-  `[favorites] celebration = "eagle"`. A live
+  `[favorites] celebration = "eagle"`. `fg` kicks a football through the
+  goalposts, then shows "GOOD!". `safety` tackles a ball carrier in the end
+  zone, then shows "SAFETY +2". `opponent` pulses red under the opponent's
+  abbreviation and new score, or with `"eagle"` droops a dim eagle and then
+  shows them; the preview's opponent is "OPP" with 7. A live
   celebration does not pulse or flash between the `[quiet_hours]` `start` and
   `end` times; a preview always does.
 

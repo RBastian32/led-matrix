@@ -10,7 +10,7 @@ height = 16
 [favorites]
 nfl_team = "PHI"             # ESPN abbreviation, e.g. "CHI"
 color = "00C828"             # optional: draw the team in this colour, not ESPN's
-celebration = "eagle"        # optional: eagle art for its TDs, not a "TD!" flash
+celebration = "eagle"        # optional: eagle art for TDs and opponent scores
 
 [location]                   # for weather
 lat = 0.0
