@@ -12,7 +12,7 @@ EXPECTED = {
     "favorites": {"nfl_team": "OWNER_FILL_ME"},
     "location": {"lat": 0.0, "lon": 0.0, "units": "imperial"},
     "quiet_hours": {"start": "23:00", "end": "07:30", "brightness": 8},
-    "ollama": {"base_url": "http://localhost:11434"},
+    "ollama": {"base_url": "http://localhost:11434", "vram_total_gb": 24},
     "agent_loop": {"status_path": ""},
     "countdowns": [{"label": "EXAM", "at": "2026-12-10T08:00:00-06:00"}],
     "rotation": {

@@ -22,6 +22,7 @@ brightness = 8
 
 [ollama]
 base_url = "http://localhost:11434"
+vram_total_gb = 24           # for the VRAM bar on a computer without NVML
 
 [agent_loop]
 status_path = ""
