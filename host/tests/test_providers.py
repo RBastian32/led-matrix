@@ -6,6 +6,7 @@ from a real device or server; sbx-6ja.31 replaces them with real captures.
 """
 
 import copy
+import http.client
 import io
 import json
 import socket
@@ -16,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import truststore
 from matrixd.providers.base import MAX_BACKOFF_S, MAX_TIMEOUT_S, Provider
 from matrixd.providers.gpu import NO_GPU, GpuProvider
 from matrixd.providers.ollama import DEFAULT_BASE_URL, OllamaProvider, get
@@ -677,3 +679,19 @@ def test_get_sends_the_query_string(loopback):
         patch.setattr(socket.socket, "sendall", spy)
         get(f"{server_url}/standings?level=3", timeout=1.0)
     assert any(data.startswith(b"GET /standings?level=3 HTTP") for data in seen)
+
+
+def test_get_verifies_https_against_the_system_trust_store(monkeypatch):
+    contexts = []
+
+    class Stop(Exception):
+        pass
+
+    def connection(netloc, timeout, context):
+        contexts.append(context)
+        raise Stop
+
+    monkeypatch.setattr(http.client, "HTTPSConnection", connection)
+    with pytest.raises(Stop):
+        get("https://example.invalid/", timeout=1.0)
+    assert isinstance(contexts[0], truststore.SSLContext)

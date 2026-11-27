@@ -5,9 +5,12 @@ import http.client
 import io
 import json
 import socket
+import ssl
 import threading
 import time
 import urllib.parse
+
+import truststore
 
 from matrixd.providers.base import Provider
 
@@ -28,10 +31,17 @@ def get(url: str, timeout: float) -> io.BytesIO:
     only start once connected; connecting has the socket timeout (per address).
     """
     parts = urllib.parse.urlsplit(url)
-    connection = {
-        "http": http.client.HTTPConnection,
-        "https": http.client.HTTPSConnection,
-    }[parts.scheme](parts.netloc, timeout=timeout)
+    if parts.scheme == "https":
+        # The OS's certificates: some Python installs, as on a Mac, have none.
+        connection = http.client.HTTPSConnection(
+            parts.netloc,
+            timeout=timeout,
+            context=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
+        )
+    else:
+        connection = {"http": http.client.HTTPConnection}[parts.scheme](
+            parts.netloc, timeout=timeout
+        )
     deadline = time.monotonic() + timeout
     timer = None
     try:
