@@ -1136,3 +1136,71 @@ def test_the_final_of_another_matchup_is_not_taken():
     frame = rotation.render(11)
     expected = NflLive("PHI").render_game(Context(32, 16, NOW), final)
     assert frame.tobytes() == expected.tobytes()
+
+
+def test_a_recovery_after_the_stale_check_leaves_the_cache_stale():
+    rotation, _ = _scoring_rotation()
+
+    class RecoversAfterTheCheck:
+        """The next look at `stale` after a read still says so, then it is over."""
+
+        down = False
+        recovering = False
+        game = _scored(0, 0)
+
+        def fetch(self):
+            self.recovering = self.down
+            return {"games": [self.game]}
+
+        @property
+        def stale(self):
+            stale = self.down
+            if self.recovering:
+                self.down = self.recovering = False
+                self.game = _scored(3, 0)
+            return stale
+
+    provider = rotation.providers["nfl_scoreboard"] = RecoversAfterTheCheck()
+    rotation.render(0)
+    provider.down = True
+    rotation.render(1)
+    for at in (2, 3):
+        rotation.render(at)
+        assert not rotation.celebrating
+
+
+@pytest.mark.parametrize(
+    ("partial", "full"), [((None, 21), (24, 21)), ((21, None), (21, 24))]
+)
+def test_a_cached_final_score_is_not_a_fresh_one(partial, full):
+    rotation, provider = _scoring_rotation()
+    provider.game = _scored(21, 21)
+    rotation.render(0)
+    provider.game = _scored(21, 21, state="post")
+    rotation.render(1)
+    provider.stale = True
+    rotation.render(2)
+    provider.stale = False
+    provider.game = _scored(*partial, state="post")
+    rotation.render(3)
+    provider.game = _scored(*full, state="post")
+    rotation.render(4)
+    assert not rotation.celebrating
+
+
+@pytest.mark.parametrize("tracked_id", ["eagles", None])
+def test_the_final_with_the_tracked_id_beats_a_compatible_one(tracked_id):
+    rotation, provider = _scoring_rotation()
+    current = {"games": [_scored(21, 17, id=tracked_id)]}
+    provider.fetch = lambda: current
+    rotation.render(0)
+    incomplete = _scored(28, 17, id=None, state="post")
+    final = _scored(21, 17, state="post")
+    # With no id tracked there is none to prefer: the first listed is taken.
+    current["games"] = [incomplete, final] if tracked_id else [final, incomplete]
+    rotation.render(1)
+    assert not rotation.celebrating
+    # The final takes the live screen's turn, after the clock's.
+    frame = rotation.render(11)
+    expected = NflLive("PHI").render_game(Context(32, 16, NOW), final)
+    assert frame.tobytes() == expected.tobytes()
