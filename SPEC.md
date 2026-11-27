@@ -268,6 +268,7 @@ ESPN fields used (all optional; guard each one):
   2. **Favorite team score change**: celebration animation, inferred from score delta 6/7/8, 3, 2: a team-color flashing border + "TD!" (or the eagle), a kick through the goalposts + "GOOD!", or an end-zone tackle + "SAFETY +2". Then the live screen. An opponent score shows its abbreviation and new score on a red pulse, or after a sad eagle.
   3. **Favorite team game live**: rotation becomes `nfl_live 20s → clock 5s → vitals 5s`.
   4. `matrixctl pin <screen>`.
+- While the scoreboard has a live game, the league scores appear between each pair of regular screens when `nfl_slate` is enabled and the favorite team's takeover is inactive.
 - **Night mode**: between `quiet_hours.start`/`end`, brightness drops to `quiet_hours.brightness`, rotation is clock only, and NFL takeovers still work but without flashing.
 - Transitions: 6-frame horizontal wipe. Can be disabled in config.
 
@@ -279,7 +280,7 @@ ESPN fields used (all optional; guard each one):
 2. **`vitals`**: four rows (CPU, GPU, RAM, GPU°C), each `LABEL [bar] value` in tiny font. Bars use a green→yellow→red ramp. Alt page (every other cycle): 60-second CPU and GPU sparklines.
 3. **`local_ai`**: brain icon + model name (marquee if long), VRAM bar, GPU util %. A "thinking" shimmer animation runs while GPU util >50 % and a model is loaded. Stretch goal: tokens/sec, if a later provider can measure it.
 4. **`nfl_live`**: `AWY 21` / `HOM 17` in team colors (left), quarter + game clock (right top), `3rd & 7` (right bottom), a possession dot next to the team with the ball, and the whole frame border pulses red in the red zone. If several games are live: favorite team first, then rotate through the rest at 6 s each.
-5. **`nfl_slate`**: one game per page, with the away team above the home team in their team colours. The right side shows the quarter, overtime, halftime or final status, or the local kickoff time before the game. Dated games are limited to ±36 h.
+5. **`nfl_slate`**: one game per page, with the away team above the home team in their team colours. The right side shows the quarter, overtime, halftime or final status, or the local kickoff time before the game. When games are live, only those games are shown. Otherwise, dated games are limited to ±36 h. Stale scoreboard data is skipped.
 6. **`nfl_next`**: favorite team's next game: opponent abbreviation in their color, `in 2d 4h` countdown, kickoff local time, both records.
 7. **`weather`**: condition icon, current temperature large, high/low small, and a 12-hour precipitation-chance mini bar chart along the bottom 8 rows.
 8. **`countdowns`**: up to 3 entries, `LABEL  4d 6h`. An entry turns orange when <48 h away and red when <12 h. Good for exams and deadlines.

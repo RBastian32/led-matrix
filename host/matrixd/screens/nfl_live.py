@@ -207,6 +207,14 @@ class NflLive(Screen):
         return canvas
 
 
+def live_games(ctx: Context) -> list[dict]:
+    if ctx.nfl_scoreboard_stale:
+        return []
+    return [
+        game for game in ctx.nfl_scoreboard.get("games", []) if game.get("state") == "in"
+    ]
+
+
 class NflSlate(Screen):
     def __init__(self, team: str = "", color=None):
         self.team = team
@@ -215,12 +223,13 @@ class NflSlate(Screen):
     def _pages(self, ctx: Context):
         if ctx.nfl_scoreboard_stale:
             return
+        live = live_games(ctx)
         now = ctx.now.timestamp()
         nearby = []
-        for game in ctx.nfl_scoreboard.get("games", []):
+        for game in live or ctx.nfl_scoreboard.get("games", []):
             kickoff = game.get("kickoff")
             when = kickoff.timestamp() if kickoff is not None else math.inf
-            if kickoff is None or abs(when - now) <= 36 * 3600:
+            if live or kickoff is None or abs(when - now) <= 36 * 3600:
                 nearby.append((when, game))
         for _, game in sorted(nearby, key=lambda entry: entry[0]):
             if page := self._page(ctx, game):

@@ -208,32 +208,158 @@ def test_slate_window_and_page_order(golden):
     games = [
         GAME | {"kickoff": NOW - timedelta(hours=36), "state": "post"},
         GAME | {"kickoff": NOW + timedelta(hours=36), "state": "pre"},
-        GAME,
-        GAME | {"kickoff": NOW + timedelta(hours=36, seconds=1)},
-        GAME | {"kickoff": NOW - timedelta(hours=36, seconds=1)},
+        GAME | {"kickoff": NOW + timedelta(hours=36, seconds=1), "state": "pre"},
+        GAME | {"kickoff": NOW - timedelta(hours=36, seconds=1), "state": "post"},
     ]
     screen = NflSlate()
     ctx = Context(32, 16, NOW, nfl_scoreboard={"games": games})
     assert screen.is_relevant(ctx)
-    assert screen.seconds(ctx) == 15
+    assert screen.seconds(ctx) == 10
     golden(screen.render(ctx), "nfl_slate_top")
     assert (
         screen.render(replace(ctx, elapsed=4.9)).tobytes()
         == screen.render(ctx).tobytes()
     )
-    live = replace(ctx, nfl_scoreboard={"games": [GAME]})
-    assert (
-        screen.render(replace(ctx, elapsed=5)).tobytes()
-        == screen.render(live).tobytes()
-    )
     golden(
-        screen.render(replace(ctx, elapsed=10)),
+        screen.render(replace(ctx, elapsed=5)),
         "nfl_slate_bottom",
     )
-    assert screen.render(replace(ctx, elapsed=15)).getbbox() is None
+    assert screen.render(replace(ctx, elapsed=10)).getbbox() is None
     assert not screen.is_relevant(replace(ctx, nfl_scoreboard={"games": games[-2:]}))
     assert not screen.is_relevant(replace(ctx, nfl_scoreboard={"games": [{}]}))
     assert not screen.is_relevant(replace(ctx, nfl_scoreboard_stale=True))
+
+
+OTHER_GAME = GAME | {
+    "id": "other",
+    "kickoff": NOW + timedelta(hours=1),
+    "away": {"abbr": "DEN", "score": 24},
+    "home": {"abbr": "PIT", "score": 10},
+    "period": 4,
+}
+
+
+@pytest.mark.parametrize("live_games", [[GAME], [GAME, OTHER_GAME]])
+def test_slate_pages_only_through_live_games(live_games):
+    screen = NflSlate()
+    games = [
+        GAME | {"state": "post", "kickoff": NOW - timedelta(hours=1)},
+        *reversed(live_games),
+        GAME | {"state": "pre", "kickoff": NOW + timedelta(hours=2)},
+    ]
+    ctx = Context(32, 16, NOW, nfl_scoreboard={"games": games})
+    assert screen.is_relevant(ctx)
+    assert screen.seconds(ctx) == 5 * len(live_games)
+    for index, game in enumerate(live_games):
+        expected = screen.render(replace(ctx, nfl_scoreboard={"games": [game]}))
+        assert expected.getbbox() is not None
+        assert (
+            screen.render(replace(ctx, elapsed=5 * index)).tobytes()
+            == expected.tobytes()
+        )
+    assert screen.render(replace(ctx, elapsed=screen.seconds(ctx))).getbbox() is None
+    stale = replace(ctx, nfl_scoreboard_stale=True)
+    assert not screen.is_relevant(stale)
+    assert screen.seconds(stale) == 0
+    assert screen.render(stale).getbbox() is None
+
+
+@pytest.mark.parametrize(
+    ("games", "team", "stale", "timeline", "cycle"),
+    [
+        (
+            [GAME | {"state": "post"}, OTHER_GAME | {"state": "pre"}],
+            "PHI",
+            False,
+            [(0, "clock"), (10, "vitals"), (20, "nfl_slate"), (30, "clock")],
+            30,
+        ),
+        (
+            [OTHER_GAME, GAME | {"state": "post"}],
+            "PHI",
+            False,
+            [
+                (0, "nfl_slate"),
+                (5, "clock"),
+                (15, "nfl_slate"),
+                (20, "vitals"),
+                (30, "nfl_slate"),
+            ],
+            30,
+        ),
+        (
+            [GAME, OTHER_GAME],
+            "",
+            False,
+            [
+                (0, "nfl_slate"),
+                (10, "clock"),
+                (20, "nfl_slate"),
+                (30, "vitals"),
+                (40, "nfl_slate"),
+            ],
+            40,
+        ),
+        (
+            [GAME, OTHER_GAME],
+            "PHI",
+            False,
+            [(0, "nfl_live"), (20, "clock"), (25, "vitals"), (30, "nfl_live")],
+            30,
+        ),
+        (
+            [GAME, OTHER_GAME],
+            "PHI",
+            True,
+            [(0, "clock"), (10, "vitals"), (20, "clock")],
+            20,
+        ),
+    ],
+    ids=["no-live", "one", "several", "favorite", "stale"],
+)
+def test_rotation_interleaves_live_league_scores(games, team, stale, timeline, cycle):
+    provider = SimpleNamespace(fetch=lambda: {"games": games}, stale=stale)
+    entries = build_entries(
+        ["clock", "local_ai", "vitals", "nfl_slate"], {}, 24, print, nfl_team=team
+    )
+    rotation = Rotation(
+        entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print
+    )
+    assert rotation.cycle_seconds(10) == cycle
+    screens = {entry.name: entry.screen for entry in entries}
+    ctx, _ = rotation.poll(0)
+    for at, name in timeline:
+        assert rotation.render(at).tobytes() == screens[name].render(ctx).tobytes()
+
+
+@pytest.mark.parametrize("screens", [["nfl_slate"], ["local_ai", "nfl_slate"]])
+def test_rotation_keeps_showing_the_slate_when_no_other_screen_is_relevant(screens):
+    provider = SimpleNamespace(fetch=lambda: {"games": [OTHER_GAME]}, stale=False)
+    entries = build_entries(screens, {}, 24, print)
+    rotation = Rotation(
+        entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print
+    )
+    ctx, _ = rotation.poll(0)
+    expected = NflSlate().render(ctx).tobytes()
+    assert rotation.cycle_seconds(10) == 5
+    assert rotation.render(0).tobytes() == expected
+    assert rotation.render(5).tobytes() == expected
+
+
+def test_rotation_leaves_live_league_mode_when_the_scoreboard_goes_stale():
+    provider = SimpleNamespace(fetch=lambda: {"games": [OTHER_GAME]}, stale=False)
+    entries = build_entries(["clock", "nfl_slate", "vitals"], {}, 24, print)
+    rotation = Rotation(
+        entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print
+    )
+    ctx, _ = rotation.poll(0)
+    clock, slate, vitals = (entry.screen.render(ctx).tobytes() for entry in entries)
+    assert rotation.render(0).tobytes() == slate
+    provider.stale = True
+    assert rotation.render(1).tobytes() == clock
+    assert rotation.render(11).tobytes() == vitals
+    provider.stale = False
+    assert rotation.render(12).tobytes() == slate
 
 
 def test_rotation_starts_and_ends_live_mode_and_expires_final():
@@ -553,6 +679,29 @@ def test_score_that_ends_the_game_is_celebrated(live_id, final_id):
     frame = rotation.render(1 + Celebration("fg", 32, 16).seconds)
     final = NflLive("PHI").render_game(Context(32, 16, NOW), provider.game)
     assert frame.tobytes() == final.tobytes()
+
+
+def test_favorite_takeover_can_start_and_end_while_the_league_is_live():
+    current = {"games": [OTHER_GAME]}
+    provider = SimpleNamespace(fetch=lambda: current, stale=False)
+    entries = build_entries(["clock", "nfl_slate"], {}, 24, print, nfl_team="PHI")
+    rotation = Rotation(
+        entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print
+    )
+    ctx, _ = rotation.poll(0)
+    slate = NflSlate().render(ctx).tobytes()
+    assert rotation.render(0).tobytes() == slate
+    current["games"] = [GAME, OTHER_GAME]
+    live = NflLive("PHI")
+    assert rotation.render(1).tobytes() == live.render_game(ctx, GAME).tobytes()
+
+    final = _scored(24, 17, state="post")
+    current["games"] = [final, OTHER_GAME]
+    celebration = Celebration("fg", 32, 16, OURS)
+    assert rotation.render(2).tobytes() == celebration.draw(0).tobytes()
+    after = 2 + celebration.seconds
+    assert rotation.render(after).tobytes() == live.render_game(ctx, final).tobytes()
+    assert rotation.render(after + 10).tobytes() == slate
 
 
 def test_both_teams_scoring_between_reads_celebrates_both():

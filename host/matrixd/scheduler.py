@@ -24,6 +24,7 @@ from matrixd.screens.nfl_live import (
     fill_abbrs,
     identity,
     keep_scores,
+    live_games,
     same_game,
 )
 from matrixd.screens.nfl_next import PAGE_SECONDS as NFL_PAGE_SECONDS
@@ -142,15 +143,19 @@ class Rotation:
         self.quiet_hours = quiet_hours
         self.eagle = eagle
         self.entries = entries
-        self._live_entries = next(
-            (entry.live_rotation for entry in entries if entry.live_rotation), ()
+        self._favorite_entry = next(
+            (entry for entry in entries if entry.live_rotation), None
+        )
+        self._live_entries = (
+            self._favorite_entry.live_rotation if self._favorite_entry else ()
         )
         self._live = self._live_entries[0].screen if self._live_entries else None
-        # The live screen's turn in the normal rotation.
-        self._live_index = next(
-            (i for i, entry in enumerate(entries) if entry.live_rotation), 0
+        self._slate = next((entry for entry in entries if entry.name == "nfl_slate"), None)
+        self._league_entries = tuple(
+            entry for entry in entries if entry.name != "nfl_slate"
         )
-        self._in_live_rotation = False
+        self._active_entries = self.entries
+        self._slate_turn = False
         self._game: dict | None = None  # identity() of the live game
         self._final: tuple[dict, float] | None = None
         self._scores = ScoreWatch(self._live.team) if self._live else None
@@ -185,37 +190,68 @@ class Rotation:
             base = self._named(base)
         live = self._live.live_game(base) if self._live else None
         self._track_final(base, live, elapsed)
-        if bool(live) != self._in_live_rotation:
-            self._in_live_rotation = bool(live)
+        entries, slate = self._turns(base, live)
+        if entries is not self._active_entries:
+            self._active_entries = entries
             self._index, self._since = 0, None
+            self._slate_turn = slate is not None
         if celebration := self._celebrate(base, live, elapsed):
             return celebration
-        entries = self._live_entries if live else self.entries
-        if self._final and not live:
+        if self._final:
             base = replace(base, nfl_final=self._final[0])
+
         count = len(entries)
         # Every entry once, and the current one again from the start of a turn.
-        for _ in range(count + 1):
-            if not count:
+        for _ in range(count + 1 + bool(slate)):
+            if slate and self._slate_turn:
+                entry = slate
+            elif count:
+                entry = entries[self._index]
+            else:
                 break
-            entry = entries[self._index]
-            since = elapsed if self._since is None else self._since
-            ctx = replace(base, elapsed=elapsed - since)
-            try:
-                if (
-                    self._shows(entry, ctx, failed)
-                    # The margin absorbs float error in summed frame periods.
-                    and (self._since is None or ctx.elapsed + 1e-6 < entry.seconds(ctx))
-                ):
-                    image = entry.screen.render(ctx)
-                    self._since = since
-                    self._problems.pop(entry.name, None)
-                    return image
-            except Exception as error:  # noqa: BLE001 - the loop never dies
-                self._report(entry.name, error)
-            self._index = (self._index + 1) % count
+            if (image := self._render_turn(entry, base, failed, elapsed)) is not None:
+                return image
+            if self._slate_turn:
+                self._slate_turn = False
+            else:
+                self._index = (self._index + 1) % count
+                # Give the slate a turn after each screen that actually showed.
+                self._slate_turn = slate is not None and self._since is not None
             self._since = None
+
+        # With no other screen showing, the slate can loop on its own.
+        if slate:
+            self._slate_turn = True
+            if (image := self._render_turn(slate, base, failed, elapsed)) is not None:
+                return image
         return base.canvas()
+
+    def _turns(self, ctx: Context, live: dict | None):
+        """The rotation's entries and the slate to insert between their turns."""
+        if live:
+            return self._live_entries, None
+        if self._slate and live_games(ctx):
+            return self._league_entries, self._slate
+        return self.entries, None
+
+    def _render_turn(
+        self, entry: Entry, base: Context, failed: set[str], elapsed: float
+    ) -> Image.Image | None:
+        since = elapsed if self._since is None else self._since
+        ctx = replace(base, elapsed=elapsed - since)
+        try:
+            if (
+                self._shows(entry, ctx, failed)
+                # The margin absorbs float error in summed frame periods.
+                and (self._since is None or ctx.elapsed + 1e-6 < entry.seconds(ctx))
+            ):
+                image = entry.screen.render(ctx)
+                self._since = since
+                self._problems.pop(entry.name, None)
+                return image
+        except Exception as error:  # noqa: BLE001 - the loop never dies
+            self._report(entry.name, error)
+        return None
 
     def _named(self, ctx: Context) -> Context:
         """`ctx`, with the watched game's teams named if its read lacks one.
@@ -252,7 +288,10 @@ class Rotation:
             self._celebration = celebration, elapsed
         celebration, start = self._celebration
         # Then a fresh turn; after a walk-off, of the final score.
-        self._index = self._live_index if self._final else 0
+        self._index = (
+            self._active_entries.index(self._favorite_entry) if self._final else 0
+        )
+        self._slate_turn = False
         self._since = None
         return celebration.draw(elapsed - start, self._quiet(ctx.now))
 
@@ -289,22 +328,25 @@ class Rotation:
         A turn ends on a frame, so it can last longer than the screen asks.
         """
         ctx, failed = self.poll(0.0)
-        frames = 0
-        entries = (
-            self._live_entries
-            if self._live and self._live.live_game(ctx)
-            else self.entries
-        )
-        if self._final and entries is self.entries:
+        live = self._live.live_game(ctx) if self._live else None
+        entries, slate = self._turns(ctx, live)
+        if self._final and not live:
             ctx = replace(ctx, nfl_final=self._final[0])
-        for entry in entries:
-            try:
-                if self._shows(entry, ctx, failed):
-                    # render()'s margin; every turn shows at least one frame.
-                    frames += max(1, math.ceil((entry.seconds(ctx) - 1e-6) * fps))
-            except Exception as error:  # noqa: BLE001 - as in render()
-                self._report(entry.name, error)
+        turns = [self._turn_frames(entry, ctx, failed, fps) for entry in entries]
+        frames = sum(turns)
+        if slate:
+            slate_turns = max(1, sum(turn > 0 for turn in turns))
+            frames += slate_turns * self._turn_frames(slate, ctx, failed, fps)
         return frames / fps
+
+    def _turn_frames(self, entry: Entry, ctx: Context, failed: set[str], fps: int) -> int:
+        try:
+            if self._shows(entry, ctx, failed):
+                # render()'s margin; every turn shows at least one frame.
+                return max(1, math.ceil((entry.seconds(ctx) - 1e-6) * fps))
+        except Exception as error:  # noqa: BLE001 - as in render()
+            self._report(entry.name, error)
+        return 0
 
     def poll(self, elapsed: float) -> tuple[Context, set[str]]:
         """This frame's data, and the providers that raised.
