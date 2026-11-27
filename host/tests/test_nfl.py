@@ -1057,6 +1057,7 @@ def test_long_pages_fit(context, monkeypatch, golden):
     def check_compact_rows(elapsed, rows, ys=(1, 10)):
         rendered.clear()
         frame = screen.render(replace(context, elapsed=elapsed))
+        assert {item[1] for item in rendered} == set(ys)
         for (abbr, record), y in zip(rows, ys, strict=True):
             items = [item for item in rendered if item[1] == y]
             assert items[0] == (0, y, abbr, TINY, "left")

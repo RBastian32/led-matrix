@@ -179,9 +179,10 @@ def _row(
     if not value:
         return row
     parts = _value_parts(value, narrow_hyphens)
-    if _parts_width(parts) > room and value.count("-") == 2:
-        parts = _value_parts(value.rsplit("-", 1)[0], narrow_hyphens)  # omit the ties
     width = _parts_width(parts)
+    if width > room and value.count("-") == 2:
+        parts = _value_parts(value.rsplit("-", 1)[0], narrow_hyphens)  # omit the ties
+        width = _parts_width(parts)
     if width <= room:
         if len(parts) == 1:
             row.append((ctx.width - 1, y, parts[0][0], parts[0][1], color, "right"))
