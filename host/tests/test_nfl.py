@@ -22,7 +22,10 @@ from matrixd.providers.nfl import (
     nfl_providers,
 )
 from matrixd.render.color import ensure_visible
+from matrixd.render.fonts import TINY
+from matrixd.render.text import text_width
 from matrixd.scheduler import Entry, Rotation
+from matrixd.screens import nfl_next
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
 from matrixd.screens.nfl_next import NflNext
@@ -625,11 +628,63 @@ def test_game_day_is_local_and_continues_after_final(context, golden):
     )
 
 
-def test_long_records_and_kickoff_fit(context, golden):
+def test_long_pages_fit(context, monkeypatch, golden):
     game = context.nfl_schedule["next"]
-    game["home"]["record"] = "10-6-1"
+    game["home"].update(abbr="WSH", record="10-6-1")
     game["away"]["record"] = "11-5-1"
-    game["kickoff"] = game["kickoff"].astimezone(EASTERN).replace(hour=10, minute=15)
+    kickoff = game["kickoff"].astimezone(EASTERN).replace(hour=10, minute=15)
+    game["kickoff"] = kickoff
     context.nfl_schedule["record"] = "11-5-1"
-    frame = NflNext("PHI").render(replace(context, elapsed=4))
-    golden(frame, "nfl_long_records")
+    last = context.nfl_schedule["last"]
+    for side in ("home", "away"):
+        last[side]["score"] = 38 if last[side]["abbr"] == "PHI" else 35
+    teams = context.nfl_standings["teams"]
+    records = {"NYG": "10-6-1", "WSH": "10-5-1", "DAL": "10-7", "PHI": "14-3"}
+    for team in teams:
+        team["record"] = records[team["abbr"]]
+
+    draw = nfl_next.text
+    rendered = []
+
+    def check_text(canvas, x, y, label, font, color, align):
+        assert text_width(label, font) <= canvas.width
+        assert 0 <= y <= canvas.height - font.height
+        if rendered:
+            previous_y, _, previous_font = rendered[-1]
+            assert y > previous_y + previous_font.height
+        rendered.append((y, label, font))
+        draw(canvas, x, y, label, font, color, align)
+
+    monkeypatch.setattr(nfl_next, "text", check_text)
+    screen = NflNext("PHI")
+
+    def check_frame(elapsed, labels, now=None, *, standings=False):
+        rendered.clear()
+        frame = screen.render(replace(context, elapsed=elapsed, now=now or context.now))
+        assert [label for _, label, _ in rendered] == labels
+        if standings:
+            assert all(font is TINY for _, _, font in rendered)
+        return frame
+
+    check_frame(0, ["@ WSH", "12D23H"], kickoff - timedelta(days=12, hours=23))
+    check_frame(0, ["@ WSH", "23H59M"], kickoff - timedelta(hours=23, minutes=59))
+    golden(check_frame(4, ["SUN10:15", "11-5-1 V"]), "nfl_long_records")
+    golden(check_frame(6, ["SUN10:15", "V 10-6-1"]), "nfl_long_records_opponent")
+    check_frame(8, ["W 38-35", "11-5-1"])
+
+    expected = {
+        "NYG": "NYG 10-6",
+        "WSH": "WSH 10-5",
+        "DAL": "DAL 10-7",
+        "PHI": "PHI 14-3",
+    }
+    rows = [expected[team["abbr"]] for team in teams]
+    for i in range(3):
+        check_frame(12 + i * 2, rows[i : i + 2], standings=True)
+
+    game["away"]["record"] = "14-3"
+    game["home"]["record"] = "3-8"
+    check_frame(4, ["SUN10:15", "14-3v3-8"])
+    game["home"]["record"] = "13-4"
+    check_frame(4, ["SUN10:15", "14-3 V"])
+    check_frame(6, ["SUN10:15", "V 13-4"])

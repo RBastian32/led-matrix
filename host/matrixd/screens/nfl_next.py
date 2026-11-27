@@ -143,6 +143,7 @@ class NflNext(Screen):
                         (f"@ {abbr}" if away else abbr, _color(opponent)),
                         (_countdown(seconds), primary),
                     ),
+                    NORMAL,
                 )
 
             ours = _record(favorite.get("record")) or season
@@ -151,13 +152,21 @@ class NflNext(Screen):
                 day = DAYS[kickoff.weekday()]
                 hour = kickoff.hour % 12 or 12
                 when = f"{day}{' ' if hour < 10 else ''}{hour}:{kickoff.minute:02}"
-                pair = f"{ours} v {theirs}"
-                lines = (
-                    ((pair, secondary),)
-                    if text_width(pair, TINY) <= ctx.width
-                    else ((ours, secondary), (f"V {theirs}", secondary))
-                )
-                yield self.page_seconds, ((when, primary), *lines)
+                pair = f"{ours}v{theirs}"
+                if text_width(pair, TINY) <= ctx.width:
+                    yield (
+                        self.page_seconds,
+                        ((when, primary), (pair, secondary)),
+                        NORMAL,
+                    )
+                else:
+                    # Split the matchup across the same page time to keep both records.
+                    for label in (f"{ours} V", f"V {theirs}"):
+                        yield (
+                            self.page_seconds / 2,
+                            ((when, primary), (label, secondary)),
+                            NORMAL,
+                        )
 
         favorite, opponent, _ = _matchup(schedule.get("last") or {}, self.team)
         ours, theirs = favorite.get("score"), opponent.get("score")
@@ -166,6 +175,7 @@ class NflNext(Screen):
             yield (
                 self.page_seconds,
                 ((f"{result} {ours}-{theirs}", primary), (season, secondary)),
+                NORMAL,
             )
 
         rows = []
@@ -174,33 +184,34 @@ class NflNext(Screen):
                 line = f"{abbr} {record}"
                 if text_width(line, TINY) > ctx.width:
                     line = f"{abbr}{record}"
+                if text_width(line, TINY) > ctx.width and record.count("-") == 2:
+                    # Omit ties when the full record cannot fit.
+                    wins_losses = record.rsplit("-", 1)[0]
+                    line = f"{abbr} {wins_losses}"
+                    if text_width(line, TINY) > ctx.width:
+                        line = f"{abbr}{wins_losses}"
                 if text_width(line, TINY) > ctx.width:
                     line = abbr
                 rows.append((line, _color(team)))
         # Advance by whole rows so glyphs stay intact as the standings scroll.
         for i in range(max(1, len(rows) - 1) if rows else 0):
-            yield _STANDINGS_STEP_SECONDS, rows[i : i + 2]
+            yield _STANDINGS_STEP_SECONDS, rows[i : i + 2], TINY
 
     def is_relevant(self, ctx: Context) -> bool:
         return next(self._pages(ctx), None) is not None
 
     def seconds(self, ctx: Context) -> float:
-        return sum(duration for duration, _ in self._pages(ctx))
+        return sum(duration for duration, _, _ in self._pages(ctx))
 
     def render(self, ctx: Context) -> Image.Image:
         canvas = ctx.canvas()
         elapsed = ctx.elapsed
-        for duration, lines in self._pages(ctx):
+        for duration, lines, top in self._pages(ctx):
             if elapsed + 1e-6 < duration:
-                if len(lines) == 3:
-                    fonts = (TINY,) * 3
-                    ys = (0, 5, 11)
-                else:
-                    top = (
-                        NORMAL if text_width(lines[0][0], NORMAL) <= ctx.width else TINY
-                    )
-                    fonts = (top, TINY)[: len(lines)]
-                    ys = (1, 10)[: len(lines)]
+                if text_width(lines[0][0], top) > ctx.width:
+                    top = TINY
+                fonts = (top, TINY)[: len(lines)]
+                ys = (1, 10)[: len(lines)]
                 for (label, color), font, y in zip(lines, fonts, ys, strict=True):
                     if (
                         text_width(label, font) <= ctx.width
