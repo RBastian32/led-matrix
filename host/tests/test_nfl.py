@@ -26,7 +26,7 @@ from matrixd.providers.nfl import (
     nfl_providers,
 )
 from matrixd.render.color import ensure_visible
-from matrixd.render.fonts import NORMAL, TINY
+from matrixd.render.fonts import BIG, NORMAL, TINY
 from matrixd.render.text import text, text_width
 from matrixd.scheduler import Entry, Rotation, build_entries
 from matrixd.screens import nfl_next
@@ -136,6 +136,8 @@ def test_scoreboard_pre_and_post_games(providers):
     assert pre["state"] == "pre"
     assert pre["kickoff"] == datetime(2026, 11, 27, 20, 0, tzinfo=UTC)
     assert pre["detail"] == "11/27 - 3:00 PM EST"
+    assert pre["week"] == 12
+    assert pre["channel"] == "Prime Video"
     assert (pre["away"]["abbr"], pre["home"]["abbr"]) == ("DEN", "PIT")
     assert pre["home"]["color"] == ensure_visible("000000")
     assert pre["home"]["alt_color"] == ensure_visible("ffb612")
@@ -204,6 +206,8 @@ def test_scoreboard_event_with_every_field_missing(espn, providers):
         "period": None,
         "clock": None,
         "detail": None,
+        "week": None,
+        "channel": None,
         "home": side,
         "away": side,
         "possession": None,
@@ -220,6 +224,8 @@ def test_scoreboard_malformed_fields(espn, providers, junk):
     comp = item["competitions"][0]
     comp["status"] = junk
     comp["situation"] = junk
+    comp["broadcasts"] = [junk, {"names": junk, "media": junk}, {"names": [" "]}]
+    item["week"] = junk
     for competitor in comp["competitors"]:
         competitor["score"] = junk
         competitor["records"] = junk
@@ -233,6 +239,8 @@ def test_scoreboard_malformed_fields(espn, providers, junk):
     assert game["home"]["color"] is None
     assert game["home"]["abbr"] is None
     assert game["home"]["record"] is None
+    assert game["week"] is None
+    assert game["channel"] is None
 
 
 @pytest.mark.parametrize("score", ["-", "", "²", {"value": float("inf")}])
@@ -257,12 +265,26 @@ def test_schedule_next_and_last(providers):
     assert upcoming["kickoff"] == datetime(2026, 12, 6, 21, 5, tzinfo=UTC)
     assert (upcoming["away"]["abbr"], upcoming["home"]["abbr"]) == ("PHI", "ARI")
     assert upcoming["away"]["score"] is None
+    assert upcoming["channel"] == "FOX"
 
     last = value["last"]
     assert last["state"] == "post"
     assert (last["away"]["abbr"], last["away"]["score"]) == ("PHI", 39)
     assert (last["home"]["abbr"], last["home"]["score"]) == ("DAL", 38)
     assert last["away"]["record"] == "4-7"
+    assert last["week"] == 12
+    assert last["channel"] is None
+
+
+def test_schedule_keeps_a_single_result_without_a_date(espn, providers):
+    item = event(espn.data["nfl_schedule"], "PHI @ DAL")
+    del item["date"]
+    del item["week"]
+    espn.data["nfl_schedule"]["events"] = [item]
+    last = read(providers, "nfl_schedule")["last"]
+    assert last["kickoff"] is None
+    assert last["week"] is None
+    assert last["away"]["score"] == 39
 
 
 def test_schedule_order_does_not_matter(espn, providers):
@@ -330,10 +352,12 @@ def test_standings_sorts_the_favorites_division(providers):
         "losses": 7,
         "ties": 0,
         "record": "4-7",
+        "streak": "W1",
         "color": None,
         "alt_color": None,
     }
     assert value["records"]["BUF"] == "10-1"  # every team, for opponents
+    assert value["teams"][0]["streak"] is None
 
 
 def test_standings_finds_the_division_from_the_data(clock, espn):
@@ -587,11 +611,14 @@ def context(providers):
     [
         (0, "countdown"),
         (4, "kickoff"),
-        (8, "records"),
-        (12, "last"),
-        (16, "east_top"),
-        (19.7, "east_middle"),
-        (22, "east_bottom"),
+        (8, "next_date"),
+        (12, "records"),
+        (16, "last"),
+        (20, "last_scores"),
+        (24, "last_season"),
+        (28, "east_top"),
+        (31.7, "east_middle"),
+        (34, "east_bottom"),
     ],
 )
 def test_pages(context, elapsed, name, golden):
@@ -604,9 +631,9 @@ def test_bye_and_missing_data(context, golden):
     schedule = context.nfl_schedule | {"next": None, "bye_week": 10}
     bye = replace(context, nfl_schedule=schedule)
     screen = NflNext("PHI", page_seconds=2, color=GREEN)
-    # The last result, then the standings: two holds and 18 steps of 1 px.
+    # Three result pages, then the standings: two holds and 18 steps of 1 px.
     standings = 2 + 17 * 0.2 + 2
-    assert screen.seconds(bye) == pytest.approx(2 + standings)
+    assert screen.seconds(bye) == pytest.approx(6 + standings)
     golden(screen.render(bye), "nfl_bye")
     assert not screen.is_relevant(
         replace(bye, nfl_schedule_stale=True, nfl_standings_stale=True)
@@ -614,9 +641,67 @@ def test_bye_and_missing_data(context, golden):
     assert screen.seconds(replace(context, nfl_schedule_stale=True)) == (
         pytest.approx(standings)
     )
-    # Countdown, kickoff and the last result: ARI's record is in the standings only.
-    assert screen.seconds(replace(context, nfl_standings_stale=True)) == 6
-    assert screen.seconds(context) == pytest.approx(8 + standings)
+    assert screen.seconds(replace(context, nfl_standings_stale=True)) == 14
+    assert screen.seconds(context) == pytest.approx(14 + standings)
+
+
+def test_detail_pages_omit_missing_channel_week_and_streak(espn, providers, golden):
+    schedule = espn.data["nfl_schedule"]
+    del event(schedule, "PHI @ ARI")["competitions"][0]["broadcasts"]
+    del event(schedule, "PHI @ DAL")["week"]
+    entries = espn.data["nfl_standings"]["children"][1]["children"][0]["standings"][
+        "entries"
+    ]
+    for entry in entries:
+        entry["stats"] = [stat for stat in entry["stats"] if stat["name"] != "streak"]
+    ctx = Context(32, 16, START, **{name: p.fetch() for name, p in providers.items()})
+    assert ctx.nfl_schedule["next"]["channel"] is None
+    assert ctx.nfl_schedule["last"]["week"] is None
+    assert ctx.nfl_standings["teams"][-1]["streak"] is None
+
+    screen = NflNext("PHI")
+    for elapsed, name, missing_area in (
+        (8, "next_date_no_channel", (0, 10, 32, 16)),
+        (16, "last_no_week", (9, 0, 32, 9)),
+        (24, "last_no_streak", (0, 10, 32, 16)),
+    ):
+        frame = screen.render(replace(ctx, elapsed=elapsed))
+        assert frame.getbbox() is not None
+        assert frame.crop(missing_area).getbbox() is None
+        golden(frame, f"nfl_{name}")
+
+
+def test_last_scores_use_team_colors(context):
+    ctx = replace(context, elapsed=20)
+    last = ctx.nfl_schedule["last"]
+    expected = ctx.canvas()
+    for y, abbr, score, color in (
+        (1, "PHI", "39", GREEN),
+        (10, "DAL", "38", last["home"]["color"]),
+    ):
+        text(expected, 0, y, abbr, TINY, color, "left")
+        text(expected, 31, y, score, TINY, color, "right")
+    assert NflNext("PHI", color=GREEN).render(ctx).tobytes() == expected.tobytes()
+
+
+def test_channel_falls_back_to_a_fresh_scoreboard_match(espn, providers):
+    schedule = espn.data["nfl_schedule"]
+    upcoming = event(schedule, "PHI @ ARI")
+    del upcoming["competitions"][0]["broadcasts"]
+    scoreboard = espn.data["nfl_scoreboard"]
+    event(scoreboard, "DEN @ PIT")["id"] = upcoming["id"]
+    ctx = Context(32, 16, START, **{name: p.fetch() for name, p in providers.items()})
+    screen = NflNext("PHI")
+    ctx = replace(ctx, elapsed=8)
+    expected = ctx.canvas()
+    text(expected, 16, 1, "12/6", NORMAL, WHITE, "center")
+    without_channel = expected.tobytes()
+    text(expected, 16, 10, "PRIME", TINY, WHITE, "center")
+    assert screen.render(ctx).tobytes() == expected.tobytes()
+    assert (
+        screen.render(replace(ctx, nfl_scoreboard_stale=True)).tobytes()
+        == without_channel
+    )
 
 
 def test_game_day_is_local_and_continues_after_final(context, golden):
@@ -646,24 +731,32 @@ def test_game_day_is_local_and_continues_after_final(context, golden):
 
 def test_long_pages_fit(context, monkeypatch, golden):
     game = context.nfl_schedule["next"]
-    game["home"].update(abbr="WSH", record="10-6-1")
-    game["away"]["record"] = "11-5-1"
-    kickoff = game["kickoff"].astimezone(EASTERN).replace(hour=10, minute=15)
+    game["away"].update(abbr="LONG", record="10-6-1")
+    game["home"].update(abbr="PHI", record="11-5-1")
+    game["channel"] = "NFL Network"
+    kickoff = datetime(2026, 12, 31, 10, 15, tzinfo=EASTERN)
     game["kickoff"] = kickoff
     context.nfl_schedule["record"] = "11-5-1"
     last = context.nfl_schedule["last"]
-    for side in ("home", "away"):
-        last[side]["score"] = 38 if last[side]["abbr"] == "PHI" else 35
+    last.update(kickoff=kickoff.replace(hour=21).astimezone(UTC), week=18)
+    last["home"].update(abbr="LONG", score=100)
+    last["away"]["score"] = 101
     teams = context.nfl_standings["teams"]
     records = {"NYG": "10-6-1", "WSH": "10-5-1", "DAL": "10-7", "PHI": "14-3"}
     for team in teams:
         team["record"] = records[team["abbr"]]
+        if team["abbr"] == "PHI":
+            team["streak"] = "W17"
 
     draw = nfl_next.text
     rendered = []
 
     def check_text(canvas, x, y, label, font, color, align):
-        assert text_width(label, font) <= canvas.width
+        width = text_width(label, font)
+        left = {"left": x, "center": x - width // 2, "right": x - width + 1}[align]
+        assert 0 <= left <= left + width <= canvas.width
+        assert 0 <= y <= y + font.height <= canvas.height
+        assert all(char in font.glyphs for char in label)
         rendered.append((x, y, label, font, align))
         draw(canvas, x, y, label, font, color, align)
 
@@ -685,12 +778,22 @@ def test_long_pages_fit(context, monkeypatch, golden):
             assert right == (31, y, record, TINY, "right")
             assert 32 - text_width(record, TINY) - text_width(abbr, TINY) >= 2
 
-    check_frame(0, ["@ WSH", "12D23H"], kickoff - timedelta(days=12, hours=23))
-    check_frame(0, ["@ WSH", "23H59M"], kickoff - timedelta(hours=23, minutes=59))
-    golden(check_frame(4, ["SUN", "10:15"]), "nfl_long_kickoff")
-    check_rows(8, [("PHI", "11-5"), ("WSH", "10-6")])
-    golden(screen.render(replace(context, elapsed=8)), "nfl_long_records")
-    check_frame(12, ["W 38-35", "11-5-1"])
+    check_frame(0, ["VS LONG", "12D23H"], kickoff - timedelta(days=12, hours=23))
+    check_frame(0, ["VS LONG", "23H59M"], kickoff - timedelta(hours=23, minutes=59))
+    golden(check_frame(4, ["THU", "10:15"]), "nfl_long_kickoff")
+    check_frame(8, ["12/31", "NFL NET"])
+    game["channel"] = "ESPN/ABC"
+    check_frame(8, ["12/31", "ESPN/ABC"])
+    check_rows(12, [("PHI", "11-5"), ("LONG", "10-6")])
+    golden(screen.render(replace(context, elapsed=12)), "nfl_long_records")
+    check_frame(16, ["W", "WK 18", "12/31"])
+    assert rendered[0] == (0, 1, "W", BIG, "left")
+    assert all(
+        x - text_width(label, font) // 2 >= BIG.width + 2
+        for x, _, label, font, _ in rendered[1:]
+    )
+    check_rows(20, [("PHI", "101"), ("LONG", "100")])
+    check_frame(24, ["11-5-1", "W17"])
 
     expected = {
         "NYG": ("NYG", "10-6"),
@@ -699,12 +802,32 @@ def test_long_pages_fit(context, monkeypatch, golden):
         "PHI": ("PHI", "14-3"),
     }
     rows = [expected[team["abbr"]] for team in teams]
-    check_rows(16, rows[:2])
-    check_rows(16 + 2 + 17 * 0.2 + 1, rows[2:])
+    check_rows(28, rows[:2])
+    check_rows(28 + 2 + 17 * 0.2 + 1, rows[2:])
 
     # A tie record that fits with 2 px to spare keeps its ties.
     teams[0]["record"] = "9-6-1"
-    check_rows(16, [(teams[0]["abbr"], "9-6-1"), rows[1]])
+    check_rows(28, [(teams[0]["abbr"], "9-6-1"), rows[1]])
+
+
+@pytest.mark.parametrize(
+    ("score", "result", "color"),
+    [(40, "L", (255, 16, 16)), (39, "T", WHITE)],
+)
+def test_last_outcome_for_another_favorite(context, score, result, color):
+    last = context.nfl_schedule["last"]
+    last["away"]["score"] = score
+    # Dallas scored 38. A win by Philadelphia is a loss for Dallas.
+    if result == "T":
+        last["home"]["score"] = score
+    ctx = replace(context, nfl_schedule={"last": last}, nfl_standings_stale=True)
+    frame = NflNext("DAL").render(ctx)
+    expected = ctx.canvas()
+    text(expected, 0, 1, result, BIG, color, "left")
+    assert (
+        frame.crop((0, 0, BIG.width, 16)).tobytes()
+        == expected.crop((0, 0, BIG.width, 16)).tobytes()
+    )
 
 
 def test_countdown_uses_the_panel_width(context):

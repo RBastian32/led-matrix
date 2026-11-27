@@ -6,7 +6,7 @@ from datetime import datetime
 from PIL import Image
 
 from matrixd.render.color import ensure_visible
-from matrixd.render.fonts import NORMAL, TINY
+from matrixd.render.fonts import BIG, NORMAL, TINY
 from matrixd.render.text import text, text_width
 from matrixd.screens.base import DAYS, WHITE, Context, Screen
 
@@ -16,6 +16,8 @@ _SCROLL_STEP_SECONDS = 0.2  # per pixel, at 5 FPS or more
 _LINE_YS = (1, 10)
 _ROW_PITCH = _LINE_YS[1] - _LINE_YS[0]
 _MIN_GAP = 2  # pixels between a team and its record
+_RESULT_COLORS = {"W": (0, 200, 40), "L": (255, 16, 16), "T": WHITE}
+_SHORT_CHANNELS = {"PRIME VIDEO": "PRIME", "NFL NETWORK": "NFL NET"}
 # ESPN's NFL team list supplies colors even on weeks when the scoreboard
 # doesn't contain the opponent or all four division teams.
 _TEAM_COLORS = {
@@ -131,25 +133,53 @@ def _countdown(seconds: float, width: int) -> str:
     )
 
 
-def _centred(ctx: Context, lines) -> list[tuple]:
+def _centred(ctx: Context, lines, left: int = 0) -> list[tuple]:
     """text() arguments for two centred lines of (label, colour)."""
-    top = NORMAL if text_width(lines[0][0], NORMAL) <= ctx.width else TINY
+    width = ctx.width - left
+    top = NORMAL if text_width(lines[0][0], NORMAL) <= width else TINY
     return [
-        (ctx.width // 2, y, label, font, color, "center")
+        (left + width // 2, y, label, font, color, "center")
         for (label, color), font, y in zip(lines, (top, TINY), _LINE_YS, strict=True)
-        if text_width(label, font) <= ctx.width and y + font.height <= ctx.height
+        if label and text_width(label, font) <= width and y + font.height <= ctx.height
     ]
 
 
-def _row(ctx: Context, y: int, abbr: str, record: str, color) -> list[tuple]:
-    """text() arguments for a team at the left and its record at the right."""
-    room = ctx.width - text_width(abbr, TINY) - _MIN_GAP
-    if text_width(record, TINY) > room and record.count("-") == 2:
-        record = record.rsplit("-", 1)[0]  # omit the ties
-    row = [(0, y, abbr, TINY, color, "left")]
-    if text_width(record, TINY) <= room:
-        row.append((ctx.width - 1, y, record, TINY, color, "right"))
+def _row(ctx: Context, y: int, abbr: str, value: str | None, color) -> list[tuple]:
+    """text() arguments for a team at the left and its record or score at the right."""
+    row = []
+    room = ctx.width
+    if abbr and text_width(abbr, TINY) <= room:
+        row.append((0, y, abbr, TINY, color, "left"))
+        room -= text_width(abbr, TINY) + _MIN_GAP
+    if value and text_width(value, TINY) > room and value.count("-") == 2:
+        value = value.rsplit("-", 1)[0]  # omit the ties
+    if value and text_width(value, TINY) <= room:
+        row.append((ctx.width - 1, y, value, TINY, color, "right"))
     return row
+
+
+def _date(kickoff: datetime | None) -> str:
+    return f"{kickoff.month}/{kickoff.day}" if kickoff else ""
+
+
+def _channel(ctx: Context, game: dict) -> str:
+    name = game.get("channel")
+    if not name and (game_id := game.get("id")) and not ctx.nfl_scoreboard_stale:
+        name = next(
+            (
+                match["channel"]
+                for match in ctx.nfl_scoreboard.get("games", [])
+                if match.get("id") == game_id and match.get("channel")
+            ),
+            None,
+        )
+    if not name:
+        return ""
+    name = "".join(char if char in TINY.glyphs else " " for char in name.upper())
+    name = " ".join(name.split())
+    if text_width(name, TINY) > ctx.width:
+        name = _SHORT_CHANNELS.get(name, name)[: (ctx.width + 1) // (TINY.width + 1)]
+    return name.rstrip()
 
 
 class NflNext(Screen):
@@ -172,44 +202,99 @@ class NflNext(Screen):
         color = game_day_color(ctx, self.team, self.color)
         primary, secondary = (color, SILVER) if color else (WHITE, WHITE)
 
-        upcoming = schedule.get("next") or {}
-        favorite, opponent, away = _matchup(upcoming, self.team)
-        kickoff = _local_kickoff(upcoming, ctx)
         season = _record(schedule.get("record")) or _record(records.get(self.team))
-        if kickoff and (abbr := opponent.get("abbr")):
-            seconds = kickoff.timestamp() - ctx.now.timestamp()
-            if seconds >= 0 and upcoming.get("state") != "in":
-                lines = (
-                    (f"@ {abbr}" if away else abbr, team_color(opponent)),
-                    (_countdown(seconds, ctx.width), primary),
-                )
-                yield self.page_seconds, _centred(ctx, lines)
+        yield from self._upcoming(
+            ctx, schedule.get("next") or {}, records, season, primary, secondary
+        )
+        yield from self._last(
+            ctx, schedule.get("last") or {}, standings, season, primary, secondary
+        )
+        yield from self._standings(ctx, standings)
 
+    def _upcoming(self, ctx, game, records, season, primary, secondary):
+        favorite, opponent, away = _matchup(game, self.team)
+        if not favorite:
+            return
+        kickoff = _local_kickoff(game, ctx)
+        abbr = opponent.get("abbr") or ""
+        label = (f"@ {abbr}" if away else f"VS {abbr}") if abbr else ""
+        countdown = ""
+        if kickoff and game.get("state") != "in":
+            seconds = kickoff.timestamp() - ctx.now.timestamp()
+            if seconds >= 0:
+                countdown = _countdown(seconds, ctx.width)
+        lines = ((label, team_color(opponent)), (countdown, primary))
+        if items := _centred(ctx, lines):
+            yield self.page_seconds, items
+        if kickoff:
             hour = kickoff.hour % 12 or 12
             lines = (
                 (DAYS[kickoff.weekday()], primary),
                 (f"{hour}:{kickoff.minute:02}", primary),
             )
-            yield self.page_seconds, _centred(ctx, lines)
+            if items := _centred(ctx, lines):
+                yield self.page_seconds, items
+        lines = ((_date(kickoff), primary), (_channel(ctx, game), primary))
+        if items := _centred(ctx, lines):
+            yield self.page_seconds, items
 
-            ours = _record(favorite.get("record")) or season
-            theirs = _record(opponent.get("record")) or _record(records.get(abbr))
-            if ours and theirs:
-                top, bottom = _LINE_YS
-                yield (
-                    self.page_seconds,
-                    _row(ctx, top, self.team, ours, secondary)
-                    + _row(ctx, bottom, abbr, theirs, secondary),
-                )
+        ours = _record(favorite.get("record")) or season
+        theirs = _record(opponent.get("record")) or _record(records.get(abbr))
+        top, bottom = _LINE_YS
+        rows = (_row(ctx, top, self.team, ours, secondary) if ours else []) + (
+            _row(ctx, bottom, abbr, theirs, secondary) if abbr and theirs else []
+        )
+        if rows:
+            yield self.page_seconds, rows
 
-        favorite, opponent, _ = _matchup(schedule.get("last") or {}, self.team)
+    def _last(self, ctx, game, standings, season, primary, secondary):
+        favorite, opponent, _ = _matchup(game, self.team)
+        if not favorite:
+            return
         ours, theirs = favorite.get("score"), opponent.get("score")
-        if ours is not None and theirs is not None and season:
+        items = []
+        if (
+            ours is not None
+            and theirs is not None
+            and BIG.width <= ctx.width
+            and BIG.height + 1 <= ctx.height
+        ):
             result = "W" if ours > theirs else "L" if ours < theirs else "T"
-            lines = ((f"{result} {ours}-{theirs}", primary), (season, secondary))
-            yield self.page_seconds, _centred(ctx, lines)
+            items.append((0, 1, result, BIG, _RESULT_COLORS[result], "left"))
+        week = game.get("week")
+        lines = (
+            (f"WK {week}" if week is not None else "", primary),
+            (_date(_local_kickoff(game, ctx)), primary),
+        )
+        items += _centred(ctx, lines, left=BIG.width + _MIN_GAP if items else 0)
+        if items:
+            yield self.page_seconds, items
 
-        yield from self._standings(ctx, standings)
+        rows = []
+        for y, side in zip(_LINE_YS, (favorite, opponent), strict=True):
+            score = side.get("score")
+            if y + TINY.height <= ctx.height:
+                rows += _row(
+                    ctx,
+                    y,
+                    side.get("abbr") or "",
+                    str(score) if score is not None else None,
+                    team_color(side, self.team, self.color),
+                )
+        if rows:
+            yield self.page_seconds, rows
+
+        streak = next(
+            (
+                team.get("streak")
+                for team in standings.get("teams", [])
+                if team.get("abbr") == self.team
+            ),
+            None,
+        )
+        lines = ((season or "", secondary), (streak or "", secondary))
+        if items := _centred(ctx, lines):
+            yield self.page_seconds, items
 
     def _standings(self, ctx: Context, standings: dict):
         """The division, two rows in view, scrolling up once, 1 px at a time."""

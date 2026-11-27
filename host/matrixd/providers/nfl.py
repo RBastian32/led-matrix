@@ -88,12 +88,22 @@ def _status(event: dict, competition: dict) -> dict:
     return _dict(event.get("status")) or _dict(competition.get("status"))
 
 
+def _channel(competition: dict) -> str | None:
+    for broadcast in map(_dict, _list(competition.get("broadcasts"))):
+        names = _list(broadcast.get("names"))
+        names = [*names, _dict(broadcast.get("media")).get("shortName")]
+        for name in names:
+            if (name := _text(name)) and name.strip():
+                return name.strip()
+    return None
+
+
 def _game(event) -> dict | None:
     """One game of the scoreboard or a schedule, or None if event is not one.
 
     keys: id, kickoff (aware datetime), state ("pre", "in" or "post"), period
     (5 and up is overtime), clock, detail (ESPN's short text, such as
-    "Halftime"), home and away (each: id, abbr, score, color, alt_color,
+    "Halftime"), week, channel, home and away (each: id, abbr, score, color, alt_color,
     record), possession ("home" or "away"), down_distance, red_zone.
     """
     event = _dict(event)
@@ -119,6 +129,8 @@ def _game(event) -> dict | None:
         "period": _int(status.get("period")),
         "clock": _text(status.get("displayClock")),
         "detail": _text(status_type.get("shortDetail")),
+        "week": _int(_dict(event.get("week")).get("number")),
+        "channel": _channel(competition),
         **sides,
         "possession": next(
             (where for where, side in sides.items() if holder and side["id"] == holder),
@@ -193,7 +205,8 @@ class ScheduleProvider(_EspnProvider):
 
     next is the earliest game that is not over (it may be on now), last the
     latest one that was played; each is None if there is none. A bye week has no
-    game, so next skips it.
+    game, so next skips it. An undated game can only be selected if it is
+    the sole candidate.
     """
 
     def __init__(self, team: str, colors: dict, **kwargs):
@@ -210,7 +223,7 @@ class ScheduleProvider(_EspnProvider):
         upcoming, played = [], []
         for event in _required_list(data, "events"):
             game = _game(event)
-            if not game or not game["kickoff"]:
+            if not game:
                 continue
             if game["state"] in ("pre", "in"):
                 upcoming.append(game)
@@ -225,10 +238,9 @@ class ScheduleProvider(_EspnProvider):
             with self._colors_lock:
                 known = self._colors.get(self._team, {})
                 self._colors[self._team] = {"color": color} | known
-        kickoff = itemgetter("kickoff")
         return {
-            "next": min(upcoming, key=kickoff, default=None),
-            "last": max(played, key=kickoff, default=None),
+            "next": _scheduled_game(upcoming, min),
+            "last": _scheduled_game(played, max),
             "bye_week": _int(data.get("byeWeek")),
             "record": _text(team.get("recordSummary")),
         }
@@ -240,6 +252,16 @@ class ScheduleProvider(_EspnProvider):
                 self._paint(game["home"])
                 self._paint(game["away"])
         return value
+
+
+def _scheduled_game(games: list, choose) -> dict | None:
+    if len(games) == 1:
+        return games[0]
+    return choose(
+        (game for game in games if game["kickoff"]),
+        key=itemgetter("kickoff"),
+        default=None,
+    )
 
 
 def _groups(node):
@@ -254,7 +276,7 @@ class StandingsProvider(_EspnProvider):
     """fetch() -> {"division": str, "teams": [...], "records": {abbr: record}}.
 
     teams is the favorite's division in place order, each with abbr, wins,
-    losses, ties, record, color and alt_color. records has every team, for
+    losses, ties, record, streak, color and alt_color. records has every team, for
     opponents.
     """
 
@@ -286,10 +308,14 @@ class StandingsProvider(_EspnProvider):
                 record = _text(stats.get("overall", {}).get("displayValue"))
                 if record:
                     value["records"][abbr] = record
+                streak = _text(stats.get("streak", {}).get("displayValue"))
                 team = {
                     "abbr": abbr,
                     **{key: _int(stats.get(key)) for key in ("wins", "losses", "ties")},
                     "record": record,
+                    "streak": streak
+                    if streak and re.fullmatch(r"[WLT][0-9]{1,2}", streak)
+                    else None,
                     "color": None,
                     "alt_color": None,
                 }

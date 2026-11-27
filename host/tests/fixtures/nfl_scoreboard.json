@@ -26,6 +26,11 @@
    },
    "competitions": [
     {
+     "broadcasts": [
+      {
+       "names": ["Prime Video"]
+      }
+     ],
      "competitors": [
       {
        "id": "23",
