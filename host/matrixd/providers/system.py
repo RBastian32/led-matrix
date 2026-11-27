@@ -35,7 +35,7 @@ class SystemProvider(Provider):
         # The home folder: on macOS "/" is only the sealed system volume.
         self._disk_path = disk_path or str(Path.home())
         self._sampled = False
-        self._net = None  # (time, (bytes sent, bytes received))
+        self._net = None  # (time, {interface: (bytes sent, bytes received)})
 
     def empty(self) -> dict:
         return dict.fromkeys(_KEYS)
@@ -65,20 +65,24 @@ class SystemProvider(Provider):
 
     def _net_rates(self) -> tuple[float | None, float | None]:
         counters = self._psutil.net_io_counters(pernic=True) or {}
-        nics = [nic for name, nic in counters.items() if not _is_loopback(name)]
-        sent = [getattr(nic, "bytes_sent", None) for nic in nics]
-        received = [getattr(nic, "bytes_recv", None) for nic in nics]
-        if not nics or None in sent or None in received:
+        totals = {
+            name: (getattr(nic, "bytes_sent", None), getattr(nic, "bytes_recv", None))
+            for name, nic in counters.items()
+            if not _is_loopback(name)
+        }
+        if not totals or any(None in pair for pair in totals.values()):
             self._net = None
             return None, None
-        now, totals = self._clock(), (sum(sent), sum(received))
+        now = self._clock()
         previous, self._net = self._net, (now, totals)
         if previous is None or now <= previous[0]:
             return None, None
         then, old_totals = previous
-        # A counter goes back when an interface goes away or resets.
+        # Difference each interface on its own: one that just arrived or went
+        # away has nothing to compare, and a counter goes back when it resets.
+        shared = totals.keys() & old_totals.keys()
         up, down = (
-            max(0, new - old) / (now - then)
-            for new, old in zip(totals, old_totals, strict=True)
+            sum(max(0, totals[n][i] - old_totals[n][i]) for n in shared) / (now - then)
+            for i in (0, 1)
         )
         return up, down

@@ -3,6 +3,7 @@
 Every source is a fake built from a recorded fixture: no network, no hardware.
 """
 
+import copy
 import io
 import json
 import threading
@@ -59,8 +60,13 @@ class NVMLError(Exception):
     pass
 
 
+class LibraryNotFound(NVMLError):
+    pass
+
+
 class FakeNvml:
     NVMLError = NVMLError
+    NVMLError_LibraryNotFound = LibraryNotFound
     NVML_TEMPERATURE_GPU = 0
 
     def __init__(self, data):
@@ -292,6 +298,15 @@ def test_slow_read_does_not_block_the_caller(clock):
     assert threads[0] == threads[1] != threading.get_ident()
 
 
+def test_changing_a_returned_value_leaves_the_cache_alone(clock):
+    provider, _ = ollama_source(clock)
+    value = provider.fetch()
+    good = copy.deepcopy(value)
+    value["models"][0]["name"] = "changed"
+    value["models"].clear()
+    assert provider.fetch() == good
+
+
 def test_a_submit_that_fails_does_not_raise(clock):
     def submit(job):
         raise RuntimeError("can't start new thread")
@@ -349,6 +364,36 @@ def test_system_counter_reset_gives_no_negative_rate(clock):
     clock.now += 1
     value = provider.fetch()
     assert (value["net_up"], value["net_down"]) == (0, 0)
+
+
+def test_system_interface_churn_counts_only_traffic_since_the_last_sample(clock):
+    provider, fake = system_source(clock)
+    nics = fake.data["net_io_counters"]
+    provider.fetch()
+
+    def traffic():
+        nics["en0"]["bytes_sent"] += 100
+        nics["en0"]["bytes_recv"] += 300
+
+    def rates():
+        clock.now += 1
+        value = provider.fetch()
+        return value["net_up"], value["net_down"]
+
+    # An interface that arrives brings its lifetime totals: not current traffic.
+    traffic()
+    nics["utun0"] = {"bytes_sent": 10**9, "bytes_recv": 10**9}
+    assert rates() == (100, 300)
+    # One that goes away does not hide what the others carried.
+    traffic()
+    del nics["utun0"]
+    assert rates() == (100, 300)
+    # Nor does one that resets.
+    nics["utun0"] = {"bytes_sent": 5000, "bytes_recv": 5000}
+    rates()
+    traffic()
+    nics["utun0"] = {"bytes_sent": 0, "bytes_recv": 0}
+    assert rates() == (100, 300)
 
 
 @pytest.mark.parametrize(
@@ -433,8 +478,31 @@ def test_gpu_without_the_nvml_binding(clock):
 
 def test_gpu_without_the_nvml_library(clock):
     provider, fake = gpu_source(clock)
-    fake.init_error = NVMLError("NVML Shared Library Not Found")
+    fake.init_error = LibraryNotFound("NVML Shared Library Not Found")
     assert_no_gpu(provider)
+
+
+@pytest.mark.parametrize("error", [NVMLError("Driver Not Loaded"), OSError("busy")])
+def test_gpu_transient_init_failure_keeps_the_last_sample_and_recovers(clock, error):
+    provider, fake = gpu_source(clock)
+    good = provider.fetch()
+    # A failed query makes the next read initialise NVML again.
+    fake.error = NVMLError("GPU is lost")
+    clock.now += provider.poll_interval
+    provider.fetch()
+    fake.error, fake.init_error = None, error
+
+    clock.now += MAX_BACKOFF_S
+    assert provider.fetch() == good
+    assert provider.stale
+
+    fake.init_error = None
+    clock.now += provider.poll_interval  # backing off: not read yet
+    provider.fetch()
+    assert provider.stale
+    clock.now += MAX_BACKOFF_S
+    assert provider.fetch() == good
+    assert not provider.stale
 
 
 def test_gpu_without_a_device(clock):

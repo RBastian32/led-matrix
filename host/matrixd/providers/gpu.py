@@ -33,9 +33,13 @@ class GpuProvider(Provider):
         if nvml is None:
             try:
                 nvml = self._load()
-                nvml.nvmlInit()
-            except Exception:  # noqa: BLE001 - no binding, library or driver
+            except ImportError:
                 return self._no_gpu()
+            try:
+                nvml.nvmlInit()
+            except nvml.NVMLError_LibraryNotFound:
+                return self._no_gpu()
+            # Any other error may pass, so it fails the read.
             self._nvml = nvml
         try:
             if nvml.nvmlDeviceGetCount() == 0:

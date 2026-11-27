@@ -4,6 +4,7 @@ fetch() never blocks and never raises: it starts a read on the provider's own
 thread when one is due, and returns the last good value.
 """
 
+import copy
 import math
 import queue
 import threading
@@ -94,7 +95,7 @@ class Provider:
                     self._started = None
                     self._fail(self._clock())
         with self._lock:
-            return dict(self._value)
+            return copy.deepcopy(self._value)
 
     def _job(self):
         try:
