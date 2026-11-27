@@ -43,6 +43,7 @@ class Context:
     nfl_standings: dict = field(default_factory=dict)
     nfl_standings_stale: bool = False
     nfl_final: dict | None = None
+    nfl_featured: dict | None = None
 
     @property
     def fresh_system(self) -> dict:

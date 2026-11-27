@@ -27,6 +27,7 @@ PREVIEW_OPPONENT = ("OPP", 7)
 Opponent = tuple[str | None, int | None]  # abbreviation, new score
 KINDS = ("td", "fg", "safety", "opponent")
 _BY_POINTS = {2: "safety", 3: "fg", 6: "td", 7: "td", 8: "td"}
+_FLASH_LABELS = {"td": "TD!", "fg": "FG", "safety": "SAFETY"}
 
 # The eagle faces right. S: wing, G: body (the team's colour), W: head and tail,
 # Y: beak.
@@ -111,7 +112,7 @@ def frame_rate(fps: int, animating: bool) -> int:
 
 
 class ScoreWatch:
-    """Compares the favorite's game from one frame to the next."""
+    """Compares a game's scores from one frame to the next."""
 
     def __init__(self, team: str):
         self.team = team
@@ -122,7 +123,19 @@ class ScoreWatch:
         self._unseen: set[str] = set()  # sides whose next change was not seen
 
     def update(self, game: dict | None) -> list[str]:
-        """The celebrations for what changed, the favorite's first.
+        """The celebrations for what changed in the favorite's game."""
+        found = []  # (is the opponent's, kind): the favorite's sorts first
+        for side, kind in self.changes(game):
+            # An earlier read's abbreviation stands in for a missing one.
+            abbr = self._game[side]["abbr"]
+            ours = abbr == self.team
+            if not ours:
+                self.opponent = (abbr, self._scores[side])
+            found.append((not ours, kind if ours else "opponent"))
+        return [kind for _, kind in sorted(found)]
+
+    def changes(self, game: dict | None) -> list[tuple[str, str]]:
+        """The scoring sides and kinds for the changes in this read.
 
         None for `game` (no data, or stale data) makes each side's next score
         a first sight, whose change is not celebrated. A score missing from a
@@ -135,7 +148,7 @@ class ScoreWatch:
             self._scores = {}  # nothing to compare: a first sight
             self._after_td.clear()
         self._game = identity(game, self._game)
-        found = []  # (is the opponent's, kind): the favorite's sorts first
+        found = []
         for side in SIDES:
             team = game.get(side) or {}
             new = team.get("score")
@@ -151,17 +164,12 @@ class ScoreWatch:
             kind = _BY_POINTS.get(points)
             # After a touchdown, +2 is the try, whenever it shows up.
             if seen and kind and not (points == 2 and side in self._after_td):
-                # An earlier read's abbreviation stands in for a missing one.
-                abbr = self._game[side]["abbr"]
-                ours = abbr == self.team
-                if not ours:
-                    self.opponent = (abbr, new)
-                found.append((not ours, kind if ours else "opponent"))
+                found.append((side, kind))
             if points == 6:  # 7 and 8 already include the try
                 self._after_td.add(side)
             else:
                 self._after_td.discard(side)
-        return [kind for _, kind in sorted(found)]
+        return found
 
 
 class Celebration:
@@ -181,9 +189,10 @@ class Celebration:
         color=WHITE,
         *,
         eagle=False,
+        short=False,
         opponent: Opponent = (None, None),
     ):
-        """`color` is the favorite team's.
+        """`color` is the team's, and `short` uses only the scoring flash.
 
         Kind "opponent" shows `opponent`, leaving out what is None.
         """
@@ -191,9 +200,12 @@ class Celebration:
         self.color = color
         self.size = (width, height)
         self.opponent = opponent
+        self._short = short
         self._flies = eagle and kind == "td"
         self._mourns = eagle and kind == "opponent"
-        if self._flies:
+        if short:
+            self.seconds = _FLASH_SECONDS
+        elif self._flies:
             self.seconds = _EAGLE_SECONDS + (width + _MARQUEE_WIDTH) / _MARQUEE_SPEED
         elif self._mourns or kind in ("fg", "safety"):
             self.seconds = _SCENE_SECONDS + _RESULT_SECONDS
@@ -208,7 +220,9 @@ class Celebration:
         canvas = new_canvas(*self.size)
         # The margin absorbs float error in a time summed from frame periods.
         in_scene = elapsed + 1e-6 < _SCENE_SECONDS
-        if self._flies:
+        if self._short:
+            self._flash(canvas, 0 if steady else elapsed)
+        elif self._flies:
             if elapsed < _EAGLE_SECONDS:
                 self._eagle(canvas, elapsed)
             else:
@@ -313,9 +327,10 @@ class Celebration:
             left += text_width(word, NORMAL) + 1
 
     def _flash(self, canvas: Image.Image, elapsed: float) -> None:
-        font = _fit(canvas, "TD!")
+        label = _FLASH_LABELS.get(self.kind, "TD!")
+        font = _fit(canvas, label)
         top = (canvas.height - font.height) // 2
-        _centred(canvas, top, "TD!", font, SILVER)
+        _centred(canvas, top, label, font, SILVER)
         if int(elapsed * 4 + 1e-6) % 2 == 0:
             ImageDraw.Draw(canvas).rectangle(
                 (0, 0, canvas.width - 1, canvas.height - 1), outline=self.color

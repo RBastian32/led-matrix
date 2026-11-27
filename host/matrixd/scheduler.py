@@ -1,11 +1,11 @@
 """The screen rotation (SPEC §5.5): one screen at a time, each for its turn.
 
-The favorite’s live game temporarily replaces the normal rotation, and a score
-change in it takes over the panel for a celebration, which does not flash in
-quiet hours.
+A live game temporarily replaces the normal rotation. A score change can take
+over the panel for a celebration, which does not flash in quiet hours.
 """
 
 import math
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, time
@@ -21,14 +21,16 @@ from matrixd.screens.nfl_live import PAGE_SECONDS as NFL_LIVE_PAGE_SECONDS
 from matrixd.screens.nfl_live import (
     NflLive,
     NflSlate,
+    closest_game,
     fill_abbrs,
     identity,
     keep_scores,
     live_games,
+    matches_featured,
     same_game,
 )
 from matrixd.screens.nfl_next import PAGE_SECONDS as NFL_PAGE_SECONDS
-from matrixd.screens.nfl_next import NflNext, favorite_color
+from matrixd.screens.nfl_next import NflNext, favorite_color, team_color
 from matrixd.screens.vitals import PAGE_SECONDS, Vitals
 
 DEFAULT_SCREENS = ("clock", "vitals", "local_ai", "nfl_next", "nfl_slate")
@@ -150,6 +152,14 @@ class Rotation:
             self._favorite_entry.live_rotation if self._favorite_entry else ()
         )
         self._live = self._live_entries[0].screen if self._live_entries else None
+        # Keep the favorite's final in rotation while a league game is live.
+        self._featured_entries = (
+            (*self._live_entries, self._favorite_entry) if self._live_entries else None
+        )
+        self._featured: dict | None = None
+        self._featured_scores: ScoreWatch | None = None
+        self._flash: tuple[Celebration, float] | None = None
+        self._flashes: deque[Celebration] = deque()
         self._slate = next(
             (entry for entry in entries if entry.name == "nfl_slate"), None
         )
@@ -184,7 +194,7 @@ class Rotation:
     @property
     def celebrating(self) -> bool:
         """Whether the last frame was part of a celebration."""
-        return self._celebration is not None
+        return self._celebration is not None or self._flash is not None
 
     def render(self, elapsed: float) -> Image.Image:
         base, failed = self.poll(elapsed)
@@ -192,13 +202,21 @@ class Rotation:
             base = self._named(base)
         live = self._live.live_game(base) if self._live else None
         self._track_final(base, live, elapsed)
-        entries, slate = self._turns(base, live)
-        if entries is not self._active_entries:
+        league = live_games(base) if not live else []
+        finishing = None if live else self._featured_final_flash(base, elapsed)
+        entries, slate = self._turns(live, league)
+        featuring = entries is self._featured_entries
+        if not featuring and finishing is None:
+            self._clear_featured()
+        if entries is not self._active_entries and finishing is None:
             self._active_entries = entries
             self._index, self._since = 0, None
-            self._slate_turn = slate is not None
+            self._slate_turn = slate is not None and not featuring
         if celebration := self._celebrate(base, live, elapsed):
+            self._clear_featured()
             return celebration
+        if finishing is not None:
+            return finishing
         if self._final:
             base = replace(base, nfl_final=self._final[0])
 
@@ -211,7 +229,11 @@ class Rotation:
                 entry = entries[self._index]
             else:
                 break
-            if (image := self._render_turn(entry, base, failed, elapsed)) is not None:
+            featured_turn = featuring and entry is self._live_entries[0]
+            image = self._render_turn(
+                entry, base, failed, elapsed, league if featured_turn else None
+            )
+            if image is not None:
                 return image
             if self._slate_turn:
                 self._slate_turn = False
@@ -228,31 +250,132 @@ class Rotation:
                 return image
         return base.canvas()
 
-    def _turns(self, ctx: Context, live: dict | None):
+    def _turns(self, live: dict | None, league: list[dict]):
         """The rotation's entries and the slate to insert between their turns."""
         if live:
             return self._live_entries, None
-        if self._slate and live_games(ctx):
-            return self._league_entries, self._slate
+        if league:
+            if self._featured_entries:
+                return self._featured_entries, self._slate
+            if self._slate:
+                return self._league_entries, self._slate
         return self.entries, None
 
     def _render_turn(
-        self, entry: Entry, base: Context, failed: set[str], elapsed: float
+        self,
+        entry: Entry,
+        base: Context,
+        failed: set[str],
+        elapsed: float,
+        league: list[dict] | None = None,
     ) -> Image.Image | None:
-        since = elapsed if self._since is None else self._since
-        ctx = replace(base, elapsed=elapsed - since)
         try:
+            if league is not None:
+                game = self._featured_game(league)
+                if game is None:
+                    self._clear_featured()
+                    return None
+                base = replace(base, nfl_featured=game, nfl_final=None)
+                if self._since is not None:
+                    self._since += self._finish_flash(elapsed)
+
+            since = elapsed if self._since is None else self._since
+            ctx = replace(base, elapsed=elapsed - since)
             if (
                 self._shows(entry, ctx, failed)
                 # The margin absorbs float error in summed frame periods.
-                and (self._since is None or ctx.elapsed + 1e-6 < entry.seconds(ctx))
+                and (
+                    self._since is None
+                    or (league is not None and (self._flash or self._flashes))
+                    or ctx.elapsed + 1e-6 < entry.seconds(ctx)
+                )
             ):
-                image = entry.screen.render(ctx)
+                image = (
+                    self._flash_frame(game, ctx.now, elapsed)
+                    if league is not None
+                    else None
+                )
+                if image is None:
+                    image = entry.screen.render(ctx)
                 self._since = since
                 self._problems.pop(entry.name, None)
                 return image
         except Exception as error:  # noqa: BLE001 - the loop never dies
+            if league is not None:
+                self._clear_featured()
             self._report(entry.name, error)
+        return None
+
+    def _clear_featured(self) -> None:
+        self._featured = None
+        self._featured_scores = None
+        self._flash = None
+        self._flashes.clear()
+
+    def _featured_game(self, league: list[dict]) -> dict | None:
+        """Choose on entry, then follow the same event through the turn."""
+        known = self._featured
+        if self._since is None:
+            game = closest_game(league)
+            if game is None:
+                return None
+            if known is not None and game != known and not matches_featured(known, game):
+                self._clear_featured()
+                known = None
+        elif known is not None:
+            game = next(
+                (game for game in league if game == known or matches_featured(known, game)),
+                None,
+            )
+        else:
+            return None
+        if game is None:
+            return None
+        if known is not None:
+            game = fill_abbrs(game, known)
+            game |= {key: game.get(key) or known.get(key) for key in ("id", "kickoff")}
+        else:
+            self._featured_scores = ScoreWatch("")
+        self._featured = game
+        return game
+
+    def _featured_final_flash(self, ctx: Context, elapsed: float) -> Image.Image | None:
+        """Finish the featured game's scoring flash if the play ends the game."""
+        if (
+            self._featured is not None
+            and self._active_entries is self._featured_entries
+            and self._index == 0
+            and not self._slate_turn
+            and self._since is not None
+            and not ctx.nfl_scoreboard_stale
+        ):
+            for game in ctx.nfl_scoreboard.get("games", []):
+                if game.get("state") == "post" and matches_featured(self._featured, game):
+                    self._finish_flash(elapsed)
+                    game = fill_abbrs(game, self._featured)
+                    return self._flash_frame(game, ctx.now, elapsed)
+        return None
+
+    def _finish_flash(self, elapsed: float) -> float:
+        """Elapsed time to give back to the live turn once a flash ends."""
+        if self._flash:
+            flash, start = self._flash
+            if elapsed - start + 1e-6 >= flash.seconds:
+                self._flash = None
+                return flash.seconds
+        return 0
+
+    def _flash_frame(
+        self, game: dict, now: datetime, elapsed: float
+    ) -> Image.Image | None:
+        for side, kind in self._featured_scores.changes(game):
+            color = team_color(game.get(side) or {})
+            self._flashes.append(Celebration(kind, *self.size, color, short=True))
+        if self._flash is None and self._flashes:
+            self._flash = self._flashes.popleft(), elapsed
+        if self._flash:
+            flash, start = self._flash
+            return flash.draw(elapsed - start, self._quiet(now))
         return None
 
     def _named(self, ctx: Context) -> Context:
@@ -331,10 +454,16 @@ class Rotation:
         """
         ctx, failed = self.poll(0.0)
         live = self._live.live_game(ctx) if self._live else None
-        entries, slate = self._turns(ctx, live)
+        league = live_games(ctx) if not live else []
+        entries, slate = self._turns(live, league)
         if self._final and not live:
             ctx = replace(ctx, nfl_final=self._final[0])
-        turns = [self._turn_frames(entry, ctx, failed, fps) for entry in entries]
+        turns = []
+        for entry in entries:
+            turn_ctx = ctx
+            if entries is self._featured_entries and entry is self._live_entries[0]:
+                turn_ctx = replace(ctx, nfl_featured=closest_game(league), nfl_final=None)
+            turns.append(self._turn_frames(entry, turn_ctx, failed, fps))
         frames = sum(turns)
         if slate:
             slate_turns = max(1, sum(turn > 0 for turn in turns))

@@ -1,4 +1,4 @@
-"""The favorite's live score and the league slate on a 32×16 panel."""
+"""The live game and the league slate on a 32×16 panel."""
 
 import math
 import re
@@ -30,10 +30,13 @@ def _period_label(game):
 
 
 def _clock(game):
-    clock = game.get("clock") or ""
-    if not re.fullmatch(r"\d{1,2}:\d{2}", clock):
-        clock = ""
+    clock = _clock_text(game)
     return " ".join(part for part in (_period_label(game), clock) if part)
+
+
+def _clock_text(game):
+    clock = game.get("clock") or ""
+    return clock if re.fullmatch(r"\d{1,2}:\d{2}", clock) else ""
 
 
 def _draw_spaced_line(canvas, label, y, *, left, right, color=WHITE):
@@ -178,6 +181,21 @@ def fill_abbrs(game: dict, known: dict) -> dict:
     return game | {side: (game.get(side) or {}) | named[side] for side in SIDES}
 
 
+def matches_featured(known: dict, game: dict) -> bool:
+    """Confirm the same event before comparing scores from two league reads."""
+    if not same_game(known, game):
+        return False
+    if game.get("id") and game["id"] == known.get("id"):
+        return True
+    shared_teams = sum(
+        bool(_abbr(game, side) and _abbr(game, side) == _abbr(known, side))
+        for side in SIDES
+    )
+    return shared_teams == 2 or bool(
+        shared_teams and game.get("kickoff") and game["kickoff"] == known.get("kickoff")
+    )
+
+
 def _score(team):
     score = team.get("score")
     return "-" if score is None else str(score)
@@ -205,14 +223,17 @@ class NflLive(Screen):
         )
 
     def is_relevant(self, ctx: Context) -> bool:
-        return ctx.nfl_final is not None or self.live_game(ctx) is not None
+        return self._game(ctx) is not None
 
     def render(self, ctx: Context) -> Image.Image:
-        game = ctx.nfl_final or self.live_game(ctx)
+        game = self._game(ctx)
         return self.render_game(ctx, game) if game else ctx.canvas()
 
+    def _game(self, ctx: Context) -> dict | None:
+        return ctx.nfl_featured or ctx.nfl_final or self.live_game(ctx)
+
     def live_seconds(self, ctx: Context) -> float:
-        game = self.live_game(ctx)
+        game = ctx.nfl_featured or self.live_game(ctx)
         return max(20, 3 * self.page_seconds) if game and _field_page(game, ctx) else 20
 
     def render_game(self, ctx: Context, game: dict) -> Image.Image:
@@ -278,6 +299,21 @@ def live_games(ctx: Context) -> list[dict]:
         for game in ctx.nfl_scoreboard.get("games", [])
         if game.get("state") == "in"
     ]
+
+
+def closest_game(games: list[dict]) -> dict | None:
+    """Pick by score margin, then latest period and least time remaining."""
+    def rank(game):
+        away, home = ((game.get(side) or {}).get("score") for side in SIDES)
+        margin = abs(away - home) if away is not None and home is not None else math.inf
+        clock = _clock_text(game)
+        remaining = math.inf
+        if clock:
+            minutes, seconds = map(int, clock.split(":"))
+            remaining = 60 * minutes + seconds
+        return margin, -(game.get("period") or 0), remaining
+
+    return min(games, key=rank, default=None)
 
 
 class NflSlate(Screen):
