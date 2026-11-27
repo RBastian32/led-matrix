@@ -317,7 +317,10 @@ class NflNext(Screen):
                 font = NORMAL if text_width(title, NORMAL) <= ctx.width else TINY
                 if text_width(title, font) <= ctx.width and font.height <= ctx.height:
                     y = (ctx.height - font.height) // 2
-                    yield self.page_seconds, [(ctx.width // 2, y, title, font, WHITE, "center")]
+                    yield (
+                        self.page_seconds,
+                        [(ctx.width // 2, y, title, font, WHITE, "center")],
+                    )
             yield from self._scroll_standings(ctx, rows)
 
     def _scroll_standings(self, ctx: Context, rows):

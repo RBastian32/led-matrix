@@ -382,7 +382,12 @@ def test_standings_reads_optional_detail_stats(espn, providers):
     ]
     teams = read(providers, "nfl_standings")["teams"]
     assert [
-        (team["abbr"], team["division_record"], team["games_behind"], team["point_differential"])
+        (
+            team["abbr"],
+            team["division_record"],
+            team["games_behind"],
+            team["point_differential"],
+        )
         for team in teams
     ] == [
         ("NYG", "2-1-1", "-", "+108"),
