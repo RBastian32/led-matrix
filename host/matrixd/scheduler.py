@@ -150,7 +150,8 @@ class Rotation:
         self._game: dict | None = None  # identity() of the live game
         self._final: tuple[dict, float] | None = None
         self._scores = ScoreWatch(self._live.team) if self._live else None
-        self._color = None  # the favorite's, in the game last watched
+        # The favorite's colour, as the game last watched has it.
+        self._color = self._live and favorite_color(self._live.team, self._live.color)
         self._celebration: tuple[Celebration, float] | None = None  # and its start
         self._waiting: list[str] = []  # kinds to play after it
         # Only the providers that a screen reads are polled.
@@ -219,7 +220,7 @@ class Rotation:
             self._waiting += self._scores.update(
                 None if ctx.nfl_scoreboard_stale else game
             )
-            if game or not self._color:
+            if game:
                 self._color = favorite_color(self._live.team, self._live.color, game)
         if self._celebration:
             celebration, start = self._celebration

@@ -92,15 +92,16 @@ def favorite_color(team: str, override, *games):
     return team_color(side | {"abbr": team}, team, override)
 
 
-def game_day(ctx: Context, team: str) -> bool:
-    """Whether the favorite plays, or has played, today."""
+def game_day_color(ctx: Context, team: str, override):
+    """The favorite's colour if it plays, or has played, today; else None."""
     # The date remains useful through a temporary outage and after the final.
-    schedule = ctx.nfl_schedule
-    return bool(team) and any(
+    games = [ctx.nfl_schedule.get(key) or {} for key in ("next", "last")]
+    today = team and any(
         kickoff.date() == ctx.now.date()
-        for key in ("next", "last")
-        if (kickoff := _local_kickoff(schedule.get(key) or {}, ctx)) is not None
+        for game in games
+        if (kickoff := _local_kickoff(game, ctx)) is not None
     )
+    return favorite_color(team, override, *games) if today else None
 
 
 def _record(value):
@@ -128,13 +129,12 @@ def _countdown(seconds: float, width: int) -> str:
     )
 
 
-def _centred(ctx: Context, lines, top=NORMAL) -> list[tuple]:
-    """text() arguments for up to two centred lines of (label, colour)."""
-    if text_width(lines[0][0], top) > ctx.width:
-        top = TINY
+def _centred(ctx: Context, lines) -> list[tuple]:
+    """text() arguments for two centred lines of (label, colour)."""
+    top = NORMAL if text_width(lines[0][0], NORMAL) <= ctx.width else TINY
     return [
         (ctx.width // 2, y, label, font, color, "center")
-        for (label, color), font, y in zip(lines, (top, TINY), _LINE_YS, strict=False)
+        for (label, color), font, y in zip(lines, (top, TINY), _LINE_YS, strict=True)
         if text_width(label, font) <= ctx.width and y + font.height <= ctx.height
     ]
 
@@ -163,16 +163,8 @@ class NflNext(Screen):
         schedule = _schedule(ctx)
         standings = {} if ctx.nfl_standings_stale else ctx.nfl_standings
         records = standings.get("records", {})
-        if game_day(ctx, self.team):
-            primary = favorite_color(
-                self.team,
-                self.color,
-                ctx.nfl_schedule.get("next"),
-                ctx.nfl_schedule.get("last"),
-            )
-            secondary = SILVER
-        else:
-            primary = secondary = WHITE
+        color = game_day_color(ctx, self.team, self.color)
+        primary, secondary = (color, SILVER) if color else (WHITE, WHITE)
 
         upcoming = schedule.get("next") or {}
         favorite, opponent, away = _matchup(upcoming, self.team)

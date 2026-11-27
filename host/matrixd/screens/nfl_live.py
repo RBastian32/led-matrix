@@ -65,6 +65,10 @@ def _down(game, width):
     return ""
 
 
+def _is_halftime(game):
+    return "HALFTIME" in (game.get("detail") or "").upper()
+
+
 _IDENTITY = ("id", "kickoff")
 SIDES = ("away", "home")
 
@@ -162,7 +166,7 @@ class NflLive(Screen):
                     draw.point((2, y + 2), fill=WHITE)
             if final and ctx.width >= 5 and ctx.height >= 11:
                 text(canvas, ctx.width - 4, 6, "F", TINY, WHITE)
-        elif "HALFTIME" in (game.get("detail") or "").upper():
+        elif _is_halftime(game):
             if game.get("red_zone") or text_width("HALFTIME", TINY) > ctx.width:
                 font = (
                     NORMAL
@@ -211,7 +215,7 @@ class NflSlate(Screen):
             else:
                 if game["state"] == "post":
                     status = "F"
-                elif "HALFTIME" in (game.get("detail") or "").upper():
+                elif _is_halftime(game):
                     status = "HALF"
                 else:
                     status = _clock(game)
@@ -219,15 +223,16 @@ class NflSlate(Screen):
                 after = f" {status}".rstrip()
             row = f"{before}{home['abbr']}{after}"
             marked = [
-                (start, start + len(side["abbr"]), self._color(side))
+                (
+                    start,
+                    start + len(side["abbr"]),
+                    team_color(side, self.team, self.color),
+                )
                 for side, start in ((away, 0), (home, len(before)))
-                if self.team and side["abbr"] == self.team
+                if side["abbr"] == self.team
             ]
             rows.append((row, marked))
         return rows
-
-    def _color(self, side: dict):
-        return team_color(side, self.team, self.color)
 
     def _pages(self, ctx):
         rows = self._rows(ctx)

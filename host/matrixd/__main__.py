@@ -2,7 +2,6 @@
 
 import argparse
 import math
-import re
 import sys
 import time
 import tomllib
@@ -21,6 +20,7 @@ from matrixd.providers.nfl import nfl_providers, team_abbr
 from matrixd.providers.ollama import DEFAULT_BASE_URL, OllamaProvider
 from matrixd.providers.system import SystemProvider
 from matrixd.render.canvas import new_canvas, pixels
+from matrixd.render.color import parse_rgb
 from matrixd.render.scroll import message_marquee
 from matrixd.scheduler import DEFAULT_SCREENS, Rotation, build_entries
 from matrixd.screens.local_ai import DEFAULT_VRAM_TOTAL_GB
@@ -176,15 +176,6 @@ def _quiet_hours(table) -> tuple[day_time, day_time] | None:
     return start, end
 
 
-def _rgb(value) -> tuple[int, int, int] | None:
-    """(r, g, b) from "RRGGBB" or "#RRGGBB", as given; None without a value."""
-    if value is None:
-        return None
-    if not (isinstance(value, str) and re.fullmatch("#?[0-9a-fA-F]{6}", value)):
-        raise ValueError(f"not an RRGGBB colour: {value!r}")
-    return tuple(bytes.fromhex(value.removeprefix("#")))
-
-
 def load_settings(path: str | Path) -> dict:
     """What run and sim need besides load_config; ValueError if unusable.
 
@@ -225,8 +216,9 @@ def load_settings(path: str | Path) -> dict:
         if not good:
             raise ValueError(f"bad config {path}: bad {key}")
     try:
-        settings["nfl_color"] = _rgb(favorites.get("color"))
-    except ValueError as error:
+        color = favorites.get("color")
+        settings["nfl_color"] = None if color is None else parse_rgb(color)
+    except (AttributeError, ValueError) as error:  # AttributeError: not a string
         raise ValueError(f"bad config {path}: bad [favorites] color") from error
     try:
         settings["quiet_hours"] = _quiet_hours(config.get("quiet_hours"))

@@ -6,7 +6,7 @@ from matrixd.render.fonts import NORMAL, TINY
 from matrixd.render.text import text
 from matrixd.render.widgets import hbar
 from matrixd.screens.base import CYAN, DAYS, WHITE, Context, Screen
-from matrixd.screens.nfl_next import SILVER, favorite_color, game_day
+from matrixd.screens.nfl_next import SILVER, game_day_color
 
 
 class Clock(Screen):
@@ -21,13 +21,8 @@ class Clock(Screen):
         colon = ":" if now.microsecond < 500_000 else " "
         time = f"{now.hour % 12 or 12}{colon}{now.minute:02}"
         centre = ctx.width // 2
-        primary, accent = WHITE, CYAN
-        if game_day(ctx, self.team):
-            schedule = ctx.nfl_schedule
-            primary = favorite_color(
-                self.team, self.color, schedule.get("next"), schedule.get("last")
-            )
-            accent = SILVER
+        color = game_day_color(ctx, self.team, self.color)
+        primary, accent = (color, SILVER) if color else (WHITE, CYAN)
         text(canvas, centre, 1, time, NORMAL, primary, "center")
         date = f"{DAYS[now.weekday()]} {now.day}"
         text(canvas, centre, 9, date, TINY, accent, "center")

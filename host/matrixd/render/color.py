@@ -13,6 +13,14 @@ def _luma(rgb):
     return sum(weight * c for weight, c in zip(_WEIGHTS, rgb, strict=True))
 
 
+def parse_rgb(value: str) -> tuple[int, int, int]:
+    """The (r, g, b) of "RRGGBB" or "#RRGGBB"; ValueError for any other string."""
+    digits = value.removeprefix("#")
+    if not re.fullmatch("[0-9a-fA-F]{6}", digits):
+        raise ValueError(f"not an RRGGBB colour: {value!r}")
+    return tuple(bytes.fromhex(digits))
+
+
 def ensure_visible(value: str) -> tuple[int, int, int]:
     """The (r, g, b) of "RRGGBB" or "#RRGGBB", bright enough to see on black.
 
@@ -20,10 +28,7 @@ def ensure_visible(value: str) -> tuple[int, int, int]:
     then mixed with white. Both keep the hue. Black becomes a dim grey. Raises
     ValueError for any other string.
     """
-    digits = value.removeprefix("#")
-    if not re.fullmatch("[0-9a-fA-F]{6}", digits):
-        raise ValueError(f"not an RRGGBB colour: {value!r}")
-    rgb = tuple(bytes.fromhex(digits))
+    rgb = parse_rgb(value)
     luma = _luma(rgb)
     if luma >= MIN_LUMA:
         return rgb
