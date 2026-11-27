@@ -14,6 +14,7 @@ from matrixd import protocol
 from matrixd.animations import ANIMATIONS, Demo
 from matrixd.patterns import PATTERNS
 from matrixd.providers.gpu import GpuProvider
+from matrixd.providers.nfl import nfl_providers
 from matrixd.providers.ollama import DEFAULT_BASE_URL, OllamaProvider
 from matrixd.providers.system import SystemProvider
 from matrixd.render.canvas import new_canvas, pixels
@@ -152,6 +153,7 @@ def load_settings(path: str | Path) -> dict:
     try:
         rotation = config.get("rotation", {})
         ollama = config.get("ollama", {})
+        favorites = config.get("favorites", {})
         settings = {
             "fps": config.get("fps", DEFAULT_FPS),
             "brightness": config.get("brightness"),
@@ -159,6 +161,7 @@ def load_settings(path: str | Path) -> dict:
             "durations": rotation.get("durations", {}),
             "vram_total_gb": ollama.get("vram_total_gb", DEFAULT_VRAM_TOTAL_GB),
             "base_url": ollama.get("base_url", DEFAULT_BASE_URL),
+            "nfl_team": favorites.get("nfl_team", ""),
         }
         screens, brightness = settings["screens"], settings["brightness"]
         checks = {
@@ -172,6 +175,7 @@ def load_settings(path: str | Path) -> dict:
             ),
             "[ollama] vram_total_gb": _positive_number(settings["vram_total_gb"]),
             "[ollama] base_url": isinstance(settings["base_url"], str),
+            "[favorites] nfl_team": isinstance(settings["nfl_team"], str),
         }
     except AttributeError as error:  # a table that is not a table
         raise ValueError(f"bad config {path}: {error}") from error
@@ -190,6 +194,7 @@ def build_rotation(
             "system": SystemProvider(),
             "gpu": GpuProvider(),
             "ollama": OllamaProvider(settings["base_url"]),
+            **nfl_providers(settings["nfl_team"]),
         }
     entries = build_entries(
         settings["screens"], settings["durations"], settings["vram_total_gb"], _log

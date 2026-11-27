@@ -1,0 +1,330 @@
+"""NFL scores, the favorite's schedule and its division, from ESPN (SPEC §5.4).
+
+The API is unofficial and needs no key, so every field is optional here: a
+missing or malformed one is None, or white for a colour. A reply without its
+main list fails the read.
+"""
+
+import json
+import re
+from datetime import UTC, datetime
+
+from matrixd.providers.base import Provider
+from matrixd.providers.ollama import get
+from matrixd.render.color import ensure_visible
+
+_SITE = "https://site.api.espn.com/apis"
+SCOREBOARD_URL = f"{_SITE}/site/v2/sports/football/nfl/scoreboard"
+SCHEDULE_URL = f"{_SITE}/site/v2/sports/football/nfl/teams/{{team}}/schedule"
+STANDINGS_URL = f"{_SITE}/v2/sports/football/nfl/standings?level=3"
+
+LIVE_POLL_S = 30  # the scoreboard while a game is on
+IDLE_POLL_S = 15 * 60
+WHITE = (255, 255, 255)
+
+
+def _dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _first(value) -> dict:
+    return _dict(next(iter(_list(value)), None))
+
+
+def _text(value) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _int(value) -> int | None:
+    """value as a whole number; the schedule wraps a score in {"value": ...}."""
+    if isinstance(value, dict):
+        value = value.get("value")
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _time(value) -> datetime | None:
+    """The aware datetime of an ISO-8601 string, taken as UTC if it has no zone."""
+    try:
+        when = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
+def _colour(value) -> tuple[int, int, int] | None:
+    try:
+        return ensure_visible(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def _side(competitor: dict) -> dict:
+    team = _dict(competitor.get("team"))
+    # The scoreboard has records[].summary, the schedule record[].displayValue.
+    record = _first(competitor.get("records")).get("summary")
+    if record is None:
+        record = _first(competitor.get("record")).get("displayValue")
+    return {
+        "id": _text(competitor.get("id")) or _text(team.get("id")),
+        "abbr": _text(team.get("abbreviation")),
+        "score": _int(competitor.get("score")),
+        "color": _colour(team.get("color")) or WHITE,
+        "alt_color": _colour(team.get("alternateColor")) or WHITE,
+        "record": _text(record),
+    }
+
+
+def _game(event) -> dict | None:
+    """One game of the scoreboard or a schedule, or None if event is not one.
+
+    keys: id, kickoff (aware datetime), state ("pre", "in" or "post"), period
+    (5 and up is overtime), clock, detail (ESPN's short text, such as
+    "Halftime"), home and away (each: id, abbr, score, color, alt_color,
+    record), possession ("home" or "away"), down_distance, red_zone.
+    """
+    event = _dict(event)
+    competitions = _list(event.get("competitions"))
+    if not competitions or not isinstance(competitions[0], dict):
+        return None
+    competition = competitions[0]
+    status = _dict(event.get("status")) or _dict(competition.get("status"))
+    status_type = _dict(status.get("type"))
+    state = status_type.get("state")
+    state = state if state in ("pre", "in", "post") else None
+    competitors = [_dict(c) for c in _list(competition.get("competitors"))]
+    sides = {
+        where: _side(next((c for c in competitors if c.get("homeAway") == where), {}))
+        for where in ("home", "away")
+    }
+    situation = _dict(competition.get("situation")) if state == "in" else {}
+    holder = _text(situation.get("possession"))
+    return {
+        "id": _text(event.get("id")),
+        "kickoff": _time(event.get("date")),
+        "state": state,
+        "period": _int(status.get("period")),
+        "clock": _text(status.get("displayClock")),
+        "detail": _text(status_type.get("shortDetail")),
+        **sides,
+        "possession": next(
+            (where for where, side in sides.items() if holder and side["id"] == holder),
+            None,
+        ),
+        "down_distance": _text(situation.get("downDistanceText")),
+        "red_zone": situation.get("isRedZone") is True,
+    }
+
+
+def _required_list(data, key: str) -> list:
+    value = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(value, list):
+        raise TypeError(f"no {key} list in the reply")
+    return value
+
+
+class _EspnProvider(Provider):
+    """colors: {abbreviation: (color, alt_color)}, shared between the providers.
+
+    Only some replies carry team colours, so each fetch() fills in the ones that
+    any of them has seen.
+    """
+
+    poll_interval = IDLE_POLL_S
+
+    def __init__(self, colors: dict, *, urlopen=get, **kwargs):
+        super().__init__(**kwargs)
+        self._colors = colors
+        self._urlopen = urlopen
+
+    def _get(self, url: str):
+        with self._urlopen(url, timeout=self.timeout) as reply:
+            return json.load(reply)
+
+    def _paint(self, team: dict) -> None:
+        if seen := self._colors.get(team["abbr"]):
+            team["color"], team["alt_color"] = seen
+
+
+class ScoreboardProvider(_EspnProvider):
+    """fetch() -> {"games": [game, ...]}, in ESPN's order; see _game().
+
+    Read every 30 s while a game is on, else every 15 min.
+    """
+
+    # Until the first read, so that a failed one is retried soon.
+    poll_interval = LIVE_POLL_S
+
+    def empty(self) -> dict:
+        return {"games": []}
+
+    def read(self) -> dict:
+        events = _required_list(self._get(SCOREBOARD_URL), "events")
+        games = [game for game in map(_game, events) if game]
+        for game in games:
+            for side in (game["home"], game["away"]):
+                colors = (side["color"], side["alt_color"])
+                if side["abbr"] and colors != (WHITE, WHITE):
+                    self._colors[side["abbr"]] = colors
+        live = any(game["state"] == "in" for game in games)
+        self.poll_interval = LIVE_POLL_S if live else IDLE_POLL_S
+        return {"games": games}
+
+
+class ScheduleProvider(_EspnProvider):
+    """fetch() -> {"next": game, "last": game, "bye_week": int, "record": str}.
+
+    next is the earliest game that is not over (it may be on now), last the
+    latest one that was played; each is None if there is none. A bye week has no
+    game, so next skips it.
+    """
+
+    def __init__(self, team: str, colors: dict, **kwargs):
+        super().__init__(colors, **kwargs)
+        self._team = team
+
+    def empty(self) -> dict:
+        return {"next": None, "last": None, "bye_week": None, "record": None}
+
+    def read(self) -> dict:
+        if not self._team:
+            return self.empty()
+        data = self._get(SCHEDULE_URL.format(team=self._team))
+        upcoming, played = [], []
+        for event in _required_list(data, "events"):
+            game = _game(event)
+            if not game or not game["kickoff"]:
+                continue
+            if game["state"] in ("pre", "in"):
+                upcoming.append(game)
+            elif game["state"] == "post":
+                competition = _first(event.get("competitions"))
+                status = _dict(event.get("status") or competition.get("status"))
+                # False for a game that was postponed or canceled.
+                if _dict(status.get("type")).get("completed") is not False:
+                    played.append(game)
+        team = _dict(data.get("team"))
+        if color := _colour(team.get("color")):
+            self._colors.setdefault(self._team, (color, WHITE))
+
+        def kickoff(game):
+            return game["kickoff"]
+
+        return {
+            "next": min(upcoming, key=kickoff, default=None),
+            "last": max(played, key=kickoff, default=None),
+            "bye_week": _int(data.get("byeWeek")),
+            "record": _text(team.get("recordSummary")),
+        }
+
+    def fetch(self) -> dict:
+        value = super().fetch()
+        for game in (value["next"], value["last"]):
+            if game:
+                self._paint(game["home"])
+                self._paint(game["away"])
+        return value
+
+
+def _groups(node):
+    """node and every group under it: the league, conferences and divisions."""
+    node = _dict(node)
+    yield node
+    for child in _list(node.get("children")):
+        yield from _groups(child)
+
+
+class StandingsProvider(_EspnProvider):
+    """fetch() -> {"division": str, "teams": [...], "records": {abbr: record}}.
+
+    teams is the favorite's division in place order, each with abbr, wins,
+    losses, ties, record, color and alt_color. records has every team, for
+    opponents.
+    """
+
+    def __init__(self, team: str, colors: dict, **kwargs):
+        super().__init__(colors, **kwargs)
+        self._team = team
+
+    def empty(self) -> dict:
+        return {"division": None, "teams": [], "records": {}}
+
+    def read(self) -> dict:
+        if not self._team:
+            return self.empty()
+        data = self._get(STANDINGS_URL)
+        _required_list(data, "children")
+        value = self.empty()
+        for group in _groups(data):
+            rows = []
+            for entry in _list(_dict(group.get("standings")).get("entries")):
+                entry = _dict(entry)
+                abbr = _text(_dict(entry.get("team")).get("abbreviation"))
+                if not abbr:
+                    continue
+                stats = {
+                    name: stat
+                    for stat in map(_dict, _list(entry.get("stats")))
+                    if (name := _text(stat.get("name")))
+                }
+                record = _text(stats.get("overall", {}).get("displayValue"))
+                if record:
+                    value["records"][abbr] = record
+                team = {
+                    "abbr": abbr,
+                    **{
+                        key: _int(stats.get(key, {}).get("value"))
+                        for key in ("wins", "losses", "ties")
+                    },
+                    "record": record,
+                    "color": WHITE,
+                    "alt_color": WHITE,
+                }
+                rows.append((_place(stats, abbr), team))
+            if any(team["abbr"] == self._team for _, team in rows):
+                value["division"] = _text(group.get("name"))
+                value["teams"] = [team for _, team in sorted(rows, key=lambda r: r[0])]
+        return value
+
+    def fetch(self) -> dict:
+        value = super().fetch()
+        for team in value["teams"]:
+            self._paint(team)
+        return value
+
+
+def _place(stats: dict, abbr: str) -> tuple:
+    """Sort key within a division. ESPN's conference seed has the tiebreakers."""
+
+    def number(name, missing):
+        value = stats.get(name, {}).get("value")
+        return value if type(value) in (int, float) else missing
+
+    return (
+        number("playoffSeed", 0) or float("inf"),  # 0 before the season
+        -number("winPercent", 0),
+        abbr,
+    )
+
+
+def nfl_providers(team, **kwargs) -> dict:
+    """The three providers by name, for the favorite team's ESPN abbreviation.
+
+    With none set, only the scoreboard reads anything. kwargs go to each one.
+    """
+    valid = isinstance(team, str) and re.fullmatch("[A-Za-z]{2,4}", team)
+    team = team.upper() if valid else ""
+    colors = {}
+    return {
+        "nfl_scoreboard": ScoreboardProvider(colors, **kwargs),
+        "nfl_schedule": ScheduleProvider(team, colors, **kwargs),
+        "nfl_standings": StandingsProvider(team, colors, **kwargs),
+    }

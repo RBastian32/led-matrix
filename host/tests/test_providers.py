@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 from matrixd.providers.base import MAX_BACKOFF_S, MAX_TIMEOUT_S, Provider
 from matrixd.providers.gpu import NO_GPU, GpuProvider
-from matrixd.providers.ollama import DEFAULT_BASE_URL, OllamaProvider
+from matrixd.providers.ollama import DEFAULT_BASE_URL, OllamaProvider, get
 from matrixd.providers.system import SystemProvider
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -662,3 +662,18 @@ def test_ollama_error_status_is_a_failure(clock, loopback):
     provider = OllamaProvider(url, clock=clock, submit=inline)
     provider.fetch()
     assert provider.stale
+
+
+def test_get_sends_the_query_string(loopback):
+    server_url = loopback((HEAD + b"\r\nok", False))
+    seen = []
+    real = socket.socket.sendall
+
+    def spy(sock, data, *args):
+        seen.append(bytes(data))
+        return real(sock, data, *args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(socket.socket, "sendall", spy)
+        get(f"{server_url}/standings?level=3", timeout=1.0)
+    assert any(data.startswith(b"GET /standings?level=3 HTTP") for data in seen)

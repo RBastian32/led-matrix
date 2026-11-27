@@ -8,7 +8,7 @@ width = 32
 height = 16
 
 [favorites]
-nfl_team = "OWNER_FILL_ME"   # ESPN abbreviation, e.g. "CHI"
+nfl_team = "PHI"             # ESPN abbreviation, e.g. "CHI"
 
 [location]                   # for weather
 lat = 0.0

@@ -1,0 +1,308 @@
+{
+ "team": {
+  "id": "21",
+  "abbreviation": "PHI",
+  "color": "06424d",
+  "recordSummary": "4-7",
+  "standingSummary": "4th in NFC East"
+ },
+ "byeWeek": 10,
+ "events": [
+  {
+   "id": "401873044",
+   "date": "2026-11-08T18:00Z",
+   "shortName": "NYG @ PHI",
+   "week": {
+    "number": 9,
+    "text": "Week 9"
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "id": "21",
+       "homeAway": "home",
+       "winner": false,
+       "score": {
+        "value": 11.0,
+        "displayValue": "11"
+       },
+       "team": {
+        "id": "21",
+        "abbreviation": "PHI"
+       },
+       "record": [
+        {
+         "type": "total",
+         "displayValue": "2-7"
+        }
+       ]
+      },
+      {
+       "id": "19",
+       "homeAway": "away",
+       "winner": true,
+       "score": {
+        "value": 19.0,
+        "displayValue": "19"
+       },
+       "team": {
+        "id": "19",
+        "abbreviation": "NYG"
+       },
+       "record": [
+        {
+         "type": "total",
+         "displayValue": "5-2-1"
+        }
+       ]
+      }
+     ],
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 4,
+      "type": {
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "state": "post",
+       "completed": true,
+       "description": "Final",
+       "detail": "Final",
+       "shortDetail": "Final"
+      },
+      "isTBDFlex": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "401873076",
+   "date": "2026-11-22T18:00Z",
+   "shortName": "PIT @ PHI",
+   "week": {
+    "number": 11,
+    "text": "Week 11"
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "id": "21",
+       "homeAway": "home",
+       "winner": true,
+       "score": {
+        "value": 19.0,
+        "displayValue": "19"
+       },
+       "team": {
+        "id": "21",
+        "abbreviation": "PHI"
+       },
+       "record": [
+        {
+         "type": "total",
+         "displayValue": "3-7"
+        }
+       ]
+      },
+      {
+       "id": "23",
+       "homeAway": "away",
+       "winner": false,
+       "score": {
+        "value": 16.0,
+        "displayValue": "16"
+       },
+       "team": {
+        "id": "23",
+        "abbreviation": "PIT"
+       },
+       "record": [
+        {
+         "type": "total",
+         "displayValue": "6-4"
+        }
+       ]
+      }
+     ],
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 4,
+      "type": {
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "state": "post",
+       "completed": true,
+       "description": "Final",
+       "detail": "Final",
+       "shortDetail": "Final"
+      },
+      "isTBDFlex": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "401873080",
+   "date": "2026-11-26T21:30Z",
+   "shortName": "PHI @ DAL",
+   "week": {
+    "number": 12,
+    "text": "Week 12"
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "id": "6",
+       "homeAway": "home",
+       "winner": false,
+       "score": {
+        "value": 38.0,
+        "displayValue": "38"
+       },
+       "team": {
+        "id": "6",
+        "abbreviation": "DAL"
+       },
+       "record": [
+        {
+         "type": "total",
+         "displayValue": "5-7"
+        }
+       ]
+      },
+      {
+       "id": "21",
+       "homeAway": "away",
+       "winner": true,
+       "score": {
+        "value": 39.0,
+        "displayValue": "39"
+       },
+       "team": {
+        "id": "21",
+        "abbreviation": "PHI"
+       },
+       "record": [
+        {
+         "type": "total",
+         "displayValue": "4-7"
+        }
+       ]
+      }
+     ],
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 4,
+      "type": {
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "state": "post",
+       "completed": true,
+       "description": "Final",
+       "detail": "Final",
+       "shortDetail": "Final"
+      },
+      "isTBDFlex": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "401873104",
+   "date": "2026-12-06T21:05Z",
+   "shortName": "PHI @ ARI",
+   "week": {
+    "number": 13,
+    "text": "Week 13"
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "id": "22",
+       "homeAway": "home",
+       "team": {
+        "id": "22",
+        "abbreviation": "ARI"
+       }
+      },
+      {
+       "id": "21",
+       "homeAway": "away",
+       "team": {
+        "id": "21",
+        "abbreviation": "PHI"
+       }
+      }
+     ],
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 0,
+      "type": {
+       "id": "1",
+       "name": "STATUS_SCHEDULED",
+       "state": "pre",
+       "completed": false,
+       "description": "Scheduled",
+       "detail": "Sun, December 6th at 4:05 PM EST",
+       "shortDetail": "12/6 - 4:05 PM EST"
+      },
+      "isTBDFlex": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "401873114",
+   "date": "2026-12-13T18:00Z",
+   "shortName": "IND @ PHI",
+   "week": {
+    "number": 14,
+    "text": "Week 14"
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "id": "21",
+       "homeAway": "home",
+       "team": {
+        "id": "21",
+        "abbreviation": "PHI"
+       }
+      },
+      {
+       "id": "11",
+       "homeAway": "away",
+       "team": {
+        "id": "11",
+        "abbreviation": "IND"
+       }
+      }
+     ],
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 0,
+      "type": {
+       "id": "1",
+       "name": "STATUS_SCHEDULED",
+       "state": "pre",
+       "completed": false,
+       "description": "Scheduled",
+       "detail": "Sun, December 13th at 1:00 PM EST",
+       "shortDetail": "12/13 - 1:00 PM EST"
+      },
+      "isTBDFlex": false
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,490 @@
+"""The ESPN NFL providers (SPEC §5.4). No network.
+
+The nfl_*.json fixtures are real replies, recorded 2026-11-26 and trimmed. No
+game was live then, so the live states are derived from them here.
+"""
+
+import copy
+import io
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from matrixd.providers.base import MAX_TIMEOUT_S
+from matrixd.providers.nfl import (
+    IDLE_POLL_S,
+    LIVE_POLL_S,
+    SCHEDULE_URL,
+    SCOREBOARD_URL,
+    STANDINGS_URL,
+    nfl_providers,
+)
+from matrixd.render.color import ensure_visible
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+NAMES = ("nfl_scoreboard", "nfl_schedule", "nfl_standings")
+WHITE = (255, 255, 255)
+EMPTY = {
+    "nfl_scoreboard": {"games": []},
+    "nfl_schedule": {
+        "next": None,
+        "last": None,
+        "bye_week": None,
+        "record": None,
+    },
+    "nfl_standings": {"division": None, "teams": [], "records": {}},
+}
+
+
+def fixture(name):
+    return json.loads((FIXTURES / f"{name}.json").read_text())
+
+
+def inline(job):
+    job()
+
+
+class FakeEspn:
+    """Answers each URL from its fixture; set data[name] or error to change it."""
+
+    def __init__(self, team="PHI"):
+        self.urls = {
+            SCOREBOARD_URL: "nfl_scoreboard",
+            SCHEDULE_URL.format(team=team): "nfl_schedule",
+            STANDINGS_URL: "nfl_standings",
+        }
+        self.data = {name: fixture(name) for name in NAMES}
+        self.error = None
+        self.requests = []
+
+    def __call__(self, url, timeout):
+        self.requests.append((url, timeout))
+        if self.error:
+            raise self.error
+        data = self.data[self.urls[url]]
+        body = data if isinstance(data, bytes) else json.dumps(data).encode()
+        return io.BytesIO(body)
+
+
+@pytest.fixture
+def espn():
+    return FakeEspn()
+
+
+@pytest.fixture
+def providers(espn, clock):
+    return nfl_providers("PHI", urlopen=espn, clock=clock, submit=inline)
+
+
+def read(providers, name):
+    return providers[name].fetch()
+
+
+def event(data, short_name):
+    return next(e for e in data["events"] if e["shortName"] == short_name)
+
+
+def set_status(item, state, period=0, clock="0:00", detail=""):
+    status = {
+        "period": period,
+        "displayClock": clock,
+        "type": {"state": state, "shortDetail": detail, "completed": state == "post"},
+    }
+    item["status"] = status
+    item["competitions"][0]["status"] = status
+
+
+def live_event(period=3, clock="7:42", detail="7:42 - 3rd", **situation):
+    """PHI @ DAL, derived into a live game."""
+    item = event(fixture("nfl_scoreboard"), "PHI @ DAL")
+    set_status(item, "in", period, clock, detail)
+    item["competitions"][0]["situation"] = {
+        "possession": "21",
+        "downDistanceText": "3rd & 7 at DAL 14",
+        "isRedZone": False,
+        **situation,
+    }
+    return item
+
+
+def scoreboard_games(espn, providers, *events):
+    espn.data["nfl_scoreboard"] = {"events": list(events)}
+    return read(providers, "nfl_scoreboard")["games"]
+
+
+# -- scoreboard ------------------------------------------------------------
+
+
+def test_scoreboard_pre_and_post_games(providers):
+    games = {g["id"]: g for g in read(providers, "nfl_scoreboard")["games"]}
+    assert len(games) == 4
+
+    pre = games["401873083"]
+    assert pre["state"] == "pre"
+    assert pre["kickoff"] == datetime(2026, 11, 27, 20, 0, tzinfo=UTC)
+    assert pre["detail"] == "11/27 - 3:00 PM EST"
+    assert (pre["away"]["abbr"], pre["home"]["abbr"]) == ("DEN", "PIT")
+    assert pre["home"]["color"] == ensure_visible("000000")
+    assert pre["home"]["alt_color"] == ensure_visible("ffb612")
+    assert pre["home"]["record"] == "6-4"
+    assert pre["possession"] is None
+    assert pre["down_distance"] is None
+    assert pre["red_zone"] is False
+
+    post = games["401873080"]
+    assert post["state"] == "post"
+    assert post["detail"] == "Final"
+    assert (post["away"]["abbr"], post["away"]["score"]) == ("PHI", 39)
+    assert (post["home"]["abbr"], post["home"]["score"]) == ("DAL", 38)
+
+
+def test_scoreboard_live_game(espn, providers):
+    [game] = scoreboard_games(espn, providers, live_event())
+    assert game["state"] == "in"
+    assert (game["period"], game["clock"]) == (3, "7:42")
+    assert game["possession"] == "away"
+    assert game["down_distance"] == "3rd & 7 at DAL 14"
+    assert game["red_zone"] is False
+
+
+def test_scoreboard_red_zone(espn, providers):
+    item = live_event(possession="6", isRedZone=True)
+    [game] = scoreboard_games(espn, providers, item)
+    assert game["possession"] == "home"
+    assert game["red_zone"] is True
+
+
+def test_scoreboard_overtime(espn, providers):
+    item = live_event(period=5, clock="8:12", detail="8:12 - OT")
+    [game] = scoreboard_games(espn, providers, item)
+    assert (game["period"], game["clock"], game["detail"]) == (5, "8:12", "8:12 - OT")
+
+
+def test_scoreboard_live_game_without_a_situation(espn, providers):
+    item = live_event(detail="Halftime")
+    del item["competitions"][0]["situation"]
+    [game] = scoreboard_games(espn, providers, item)
+    assert game["detail"] == "Halftime"
+    assert (game["possession"], game["down_distance"]) == (None, None)
+    assert game["red_zone"] is False
+
+
+def test_scoreboard_with_no_games(espn, providers):
+    assert scoreboard_games(espn, providers) == []
+    assert not providers["nfl_scoreboard"].stale
+
+
+def test_scoreboard_event_with_every_field_missing(espn, providers):
+    [game] = scoreboard_games(espn, providers, {"competitions": [{}]})
+    side = {
+        "id": None,
+        "abbr": None,
+        "score": None,
+        "color": WHITE,
+        "alt_color": WHITE,
+        "record": None,
+    }
+    assert game == {
+        "id": None,
+        "kickoff": None,
+        "state": None,
+        "period": None,
+        "clock": None,
+        "detail": None,
+        "home": side,
+        "away": side,
+        "possession": None,
+        "down_distance": None,
+        "red_zone": False,
+    }
+
+
+@pytest.mark.parametrize("junk", [None, 5, "x", [], [None], {}, True])
+def test_scoreboard_malformed_fields(espn, providers, junk):
+    item = live_event()
+    item["date"] = junk
+    item["status"] = junk
+    comp = item["competitions"][0]
+    comp["status"] = junk
+    comp["situation"] = junk
+    for competitor in comp["competitors"]:
+        competitor["score"] = junk
+        competitor["records"] = junk
+        competitor["team"]["color"] = junk
+        competitor["team"]["abbreviation"] = None if junk == "x" else junk
+    broken = {"competitions": junk}
+    games = scoreboard_games(espn, providers, junk, broken, item)
+    assert not providers["nfl_scoreboard"].stale
+    game = games[-1]
+    assert (game["kickoff"], game["state"], game["period"]) == (None, None, None)
+    assert game["home"]["color"] == WHITE
+    assert game["home"]["abbr"] is None
+    assert game["home"]["record"] is None
+
+
+@pytest.mark.parametrize("score", ["-", "", "²", {"value": float("inf")}])
+def test_scoreboard_bad_score_is_unknown(espn, providers, score):
+    item = live_event()
+    for competitor in item["competitions"][0]["competitors"]:
+        competitor["score"] = score
+    [game] = scoreboard_games(espn, providers, item)
+    assert game["home"]["score"] is None
+
+
+# -- schedule --------------------------------------------------------------
+
+
+def test_schedule_next_and_last(providers):
+    value = read(providers, "nfl_schedule")
+    assert value["record"] == "4-7"
+    assert value["bye_week"] == 10
+
+    upcoming = value["next"]
+    assert upcoming["state"] == "pre"
+    assert upcoming["kickoff"] == datetime(2026, 12, 6, 21, 5, tzinfo=UTC)
+    assert (upcoming["away"]["abbr"], upcoming["home"]["abbr"]) == ("PHI", "ARI")
+    assert upcoming["away"]["score"] is None
+
+    last = value["last"]
+    assert last["state"] == "post"
+    assert (last["away"]["abbr"], last["away"]["score"]) == ("PHI", 39)
+    assert (last["home"]["abbr"], last["home"]["score"]) == ("DAL", 38)
+    assert last["away"]["record"] == "4-7"
+
+
+def test_schedule_order_does_not_matter(espn, providers):
+    espn.data["nfl_schedule"]["events"].reverse()
+    value = read(providers, "nfl_schedule")
+    assert value["next"]["home"]["abbr"] == "ARI"
+    assert value["last"]["home"]["abbr"] == "DAL"
+
+
+def test_schedule_in_the_bye_week_skips_to_the_next_game(espn, providers):
+    data = espn.data["nfl_schedule"]
+    # As it was during week 10: nothing after week 9 had been played.
+    for item in data["events"]:
+        if item["week"]["number"] > 9:
+            set_status(item, "pre")
+    value = read(providers, "nfl_schedule")
+    assert value["bye_week"] == 10
+    assert value["next"]["home"]["abbr"] == "PHI"  # week 11, against PIT
+    assert value["next"]["away"]["abbr"] == "PIT"
+    assert value["last"]["home"]["abbr"] == "PHI"  # week 9, against NYG
+
+
+def test_schedule_with_no_next_game(espn, providers):
+    data = espn.data["nfl_schedule"]
+    data["events"] = [
+        e for e in data["events"] if e["competitions"][0]["status"]["type"]["completed"]
+    ]
+    value = read(providers, "nfl_schedule")
+    assert value["next"] is None
+    assert value["last"]
+    assert not providers["nfl_schedule"].stale
+
+
+def test_schedule_game_that_was_not_played_is_neither(espn, providers):
+    data = espn.data["nfl_schedule"]
+    postponed = data["events"][-1]
+    set_status(postponed, "post")
+    postponed["competitions"][0]["status"]["type"]["completed"] = False
+    data["events"] = [postponed]
+    value = read(providers, "nfl_schedule")
+    assert (value["next"], value["last"]) == (None, None)
+
+
+@pytest.mark.parametrize("junk", [None, 5, "x", [], True])
+def test_schedule_malformed_fields(espn, providers, junk):
+    espn.data["nfl_schedule"] = {
+        "team": junk,
+        "byeWeek": junk if junk != 5 else None,
+        "events": [junk, {}, {"competitions": junk}, {"competitions": [{}]}],
+    }
+    assert read(providers, "nfl_schedule") == EMPTY["nfl_schedule"]
+    assert not providers["nfl_schedule"].stale
+
+
+# -- standings -------------------------------------------------------------
+
+
+def test_standings_sorts_the_favorites_division(providers):
+    value = read(providers, "nfl_standings")
+    assert value["division"] == "NFC East"
+    assert [t["abbr"] for t in value["teams"]] == ["NYG", "WSH", "DAL", "PHI"]
+    assert value["teams"][-1] == {
+        "abbr": "PHI",
+        "wins": 4,
+        "losses": 7,
+        "ties": 0,
+        "record": "4-7",
+        "color": WHITE,
+        "alt_color": WHITE,
+    }
+    assert value["records"]["BUF"] == "10-1"  # every team, for opponents
+
+
+def test_standings_finds_the_division_from_the_data(clock, espn):
+    value = read(
+        nfl_providers("NYJ", urlopen=espn, clock=clock, submit=inline),
+        "nfl_standings",
+    )
+    assert value["division"] == "AFC East"
+    assert "NYJ" in [t["abbr"] for t in value["teams"]]
+
+
+def test_standings_without_seeds_sorts_by_win_percentage(espn, providers):
+    for conference in espn.data["nfl_standings"]["children"]:
+        for division in conference["children"]:
+            for entry in division["standings"]["entries"]:
+                entry["stats"] = [
+                    s for s in entry["stats"] if s["name"] != "playoffSeed"
+                ]
+    teams = read(providers, "nfl_standings")["teams"]
+    assert [t["abbr"] for t in teams] == ["NYG", "WSH", "DAL", "PHI"]
+
+
+@pytest.mark.parametrize("junk", [None, 5, "x", [], True])
+def test_standings_malformed_fields(espn, providers, junk):
+    entries = [
+        junk,
+        {"team": junk},
+        {"team": {"abbreviation": "PHI"}, "stats": junk},
+        {"team": {"abbreviation": "DAL"}, "stats": [junk, {"name": "wins"}]},
+    ]
+    espn.data["nfl_standings"] = {
+        "children": [
+            junk,
+            {"standings": {"entries": entries}, "name": None if junk == "x" else junk},
+        ]
+    }
+    value = read(providers, "nfl_standings")
+    assert not providers["nfl_standings"].stale
+    assert value["division"] is None
+    assert [t["abbr"] for t in value["teams"]] == ["DAL", "PHI"]
+    assert value["teams"][0]["wins"] is None
+    assert value["records"] == {}
+
+
+# -- colours ---------------------------------------------------------------
+
+
+def test_colours_seen_on_the_scoreboard_fill_in_the_others(providers):
+    assert read(providers, "nfl_schedule")["next"]["home"]["color"] == WHITE
+    read(providers, "nfl_scoreboard")
+
+    arizona = read(providers, "nfl_schedule")["next"]["home"]
+    scoreboard = read(providers, "nfl_scoreboard")["games"]
+    expected = next(
+        side
+        for g in scoreboard
+        for side in (g["home"], g["away"])
+        if side["abbr"] == "ARI"
+    )
+    assert arizona["color"] == expected["color"] != WHITE
+    assert arizona["alt_color"] == expected["alt_color"]
+
+    dallas = next(
+        side
+        for g in scoreboard
+        for side in (g["home"], g["away"])
+        if side["abbr"] == "DAL"
+    )
+    teams = {t["abbr"]: t for t in read(providers, "nfl_standings")["teams"]}
+    assert teams["DAL"]["color"] == dallas["color"] != WHITE
+
+
+def test_schedule_gives_the_favorites_colour(providers):
+    teams = {t["abbr"]: t for t in read(providers, "nfl_standings")["teams"]}
+    assert teams["PHI"]["color"] == WHITE
+    colour = ensure_visible("06424d")
+    assert read(providers, "nfl_schedule")["next"]["away"]["color"] == colour
+    teams = {t["abbr"]: t for t in read(providers, "nfl_standings")["teams"]}
+    assert teams["PHI"]["color"] == colour
+
+
+# -- polling and failures --------------------------------------------------
+
+
+def test_requests_have_a_timeout_and_no_key(espn, providers):
+    for name in NAMES:
+        read(providers, name)
+    assert [url for url, _ in espn.requests] == list(espn.urls)
+    assert all(timeout <= MAX_TIMEOUT_S for _, timeout in espn.requests)
+
+
+def test_scoreboard_poll_interval_switches(clock, espn, providers):
+    provider = providers["nfl_scoreboard"]
+
+    def reads_after(seconds):
+        before = len(espn.requests)
+        clock.now += seconds - 1
+        provider.fetch()
+        assert len(espn.requests) == before
+        clock.now += 1
+        provider.fetch()
+        assert len(espn.requests) == before + 1
+
+    assert (LIVE_POLL_S, IDLE_POLL_S) == (30, 15 * 60)
+    provider.fetch()  # no game live
+    espn.data["nfl_scoreboard"] = {"events": [live_event()]}
+    reads_after(IDLE_POLL_S)
+    reads_after(LIVE_POLL_S)
+    espn.data["nfl_scoreboard"] = {"events": []}
+    reads_after(LIVE_POLL_S)
+    reads_after(IDLE_POLL_S)
+
+
+def test_first_failure_is_retried_soon(clock, espn, providers):
+    provider = providers["nfl_scoreboard"]
+    espn.error = OSError("offline")
+    provider.fetch()
+    espn.error = None
+    clock.now += 2 * LIVE_POLL_S
+    assert provider.fetch()["games"]
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize(
+    "bad",
+    [
+        pytest.param(OSError("offline"), id="offline"),
+        pytest.param(b"<html>", id="not-json"),
+        pytest.param([], id="not-an-object"),
+        pytest.param({}, id="empty-object"),
+    ],
+)
+def test_failure_keeps_the_last_data_and_marks_it_stale(
+    clock, espn, providers, name, bad
+):
+    provider = providers[name]
+    assert provider.stale
+    good = copy.deepcopy(provider.fetch())
+    assert not provider.stale
+    if isinstance(bad, Exception):
+        espn.error = bad
+    else:
+        espn.data[name] = bad
+    clock.now += IDLE_POLL_S
+    assert provider.fetch() == good
+    assert provider.stale
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_every_key_is_there_before_the_first_read(clock, espn, name):
+    providers = nfl_providers("PHI", urlopen=espn, clock=clock, submit=lambda job: None)
+    assert providers[name].fetch() == EMPTY[name]
+
+
+@pytest.mark.parametrize("team", ["OWNER_FILL_ME", "", "../x", None])
+def test_without_a_favorite_only_the_scoreboard_is_read(clock, espn, team):
+    providers = nfl_providers(team, urlopen=espn, clock=clock, submit=inline)
+    for name in NAMES[1:]:
+        assert providers[name].fetch() == EMPTY[name]
+    assert espn.requests == []
+    assert providers["nfl_scoreboard"].fetch()["games"]
+
+
+def test_favorite_is_not_case_sensitive(clock, espn):
+    providers = nfl_providers("phi", urlopen=espn, clock=clock, submit=inline)
+    assert providers["nfl_standings"].fetch()["division"] == "NFC East"

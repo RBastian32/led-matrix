@@ -9,7 +9,7 @@ EXPECTED = {
     "brightness": 100,
     "control_port": 7337,
     "panel": {"width": 32, "height": 16},
-    "favorites": {"nfl_team": "OWNER_FILL_ME"},
+    "favorites": {"nfl_team": "PHI"},
     "location": {"lat": 0.0, "lon": 0.0, "units": "imperial"},
     "quiet_hours": {"start": "23:00", "end": "07:30", "brightness": 8},
     "ollama": {"base_url": "http://localhost:11434", "vram_total_gb": 24},

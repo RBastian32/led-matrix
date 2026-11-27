@@ -1,0 +1,325 @@
+{
+ "week": {
+  "number": 12
+ },
+ "events": [
+  {
+   "id": "401873083",
+   "date": "2026-11-27T20:00Z",
+   "shortName": "DEN @ PIT",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0:00",
+    "period": 0,
+    "type": {
+     "id": "1",
+     "name": "STATUS_SCHEDULED",
+     "state": "pre",
+     "completed": false,
+     "description": "Scheduled",
+     "detail": "Fri, November 27th at 3:00 PM EST",
+     "shortDetail": "11/27 - 3:00 PM EST"
+    }
+   },
+   "week": {
+    "number": 12
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "id": "23",
+       "homeAway": "home",
+       "score": "0",
+       "team": {
+        "id": "23",
+        "abbreviation": "PIT",
+        "color": "000000",
+        "alternateColor": "ffb612"
+       },
+       "records": [
+        {
+         "name": "overall",
+         "type": "total",
+         "summary": "6-4"
+        }
+       ]
+      },
+      {
+       "id": "7",
+       "homeAway": "away",
+       "score": "0",
+       "team": {
+        "id": "7",
+        "abbreviation": "DEN",
+        "color": "0a2343",
+        "alternateColor": "fc4c02"
+       },
+       "records": [
+        {
+         "name": "overall",
+         "type": "total",
+         "summary": "8-2"
+        }
+       ]
+      }
+     ],
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 0,
+      "type": {
+       "id": "1",
+       "name": "STATUS_SCHEDULED",
+       "state": "pre",
+       "completed": false,
+       "description": "Scheduled",
+       "detail": "Fri, November 27th at 3:00 PM EST",
+       "shortDetail": "11/27 - 3:00 PM EST"
+      },
+      "isTBDFlex": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "401873080",
+   "date": "2026-11-26T21:30Z",
+   "shortName": "PHI @ DAL",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0:00",
+    "period": 4,
+    "type": {
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "state": "post",
+     "completed": true,
+     "description": "Final",
+     "detail": "Final",
+     "shortDetail": "Final"
+    }
+   },
+   "week": {
+    "number": 12
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "id": "6",
+       "homeAway": "home",
+       "winner": false,
+       "score": "38",
+       "team": {
+        "id": "6",
+        "abbreviation": "DAL",
+        "color": "002a5c",
+        "alternateColor": "b0b7bc"
+       },
+       "records": [
+        {
+         "name": "overall",
+         "type": "total",
+         "summary": "5-7"
+        }
+       ]
+      },
+      {
+       "id": "21",
+       "homeAway": "away",
+       "winner": true,
+       "score": "39",
+       "team": {
+        "id": "21",
+        "abbreviation": "PHI",
+        "color": "06424d",
+        "alternateColor": "000000"
+       },
+       "records": [
+        {
+         "name": "overall",
+         "type": "total",
+         "summary": "4-7"
+        }
+       ]
+      }
+     ],
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 4,
+      "type": {
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "state": "post",
+       "completed": true,
+       "description": "Final",
+       "detail": "Final",
+       "shortDetail": "Final"
+      },
+      "isTBDFlex": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "401873092",
+   "date": "2026-11-29T21:25Z",
+   "shortName": "WSH @ ARI",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0:00",
+    "period": 0,
+    "type": {
+     "id": "1",
+     "name": "STATUS_SCHEDULED",
+     "state": "pre",
+     "completed": false,
+     "description": "Scheduled",
+     "detail": "Sun, November 29th at 4:25 PM EST",
+     "shortDetail": "11/29 - 4:25 PM EST"
+    }
+   },
+   "week": {
+    "number": 12
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "id": "22",
+       "homeAway": "home",
+       "score": "0",
+       "team": {
+        "id": "22",
+        "abbreviation": "ARI",
+        "color": "a40227",
+        "alternateColor": "ffffff"
+       },
+       "records": [
+        {
+         "name": "overall",
+         "type": "total",
+         "summary": "3-8"
+        }
+       ]
+      },
+      {
+       "id": "28",
+       "homeAway": "away",
+       "score": "0",
+       "team": {
+        "id": "28",
+        "abbreviation": "WSH",
+        "color": "5a1414",
+        "alternateColor": "ffb612"
+       },
+       "records": [
+        {
+         "name": "overall",
+         "type": "total",
+         "summary": "4-5-1"
+        }
+       ]
+      }
+     ],
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 0,
+      "type": {
+       "id": "1",
+       "name": "STATUS_SCHEDULED",
+       "state": "pre",
+       "completed": false,
+       "description": "Scheduled",
+       "detail": "Sun, November 29th at 4:25 PM EST",
+       "shortDetail": "11/29 - 4:25 PM EST"
+      },
+      "isTBDFlex": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "401873088",
+   "date": "2026-11-29T18:00Z",
+   "shortName": "NYG @ IND",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0:00",
+    "period": 0,
+    "type": {
+     "id": "1",
+     "name": "STATUS_SCHEDULED",
+     "state": "pre",
+     "completed": false,
+     "description": "Scheduled",
+     "detail": "Sun, November 29th at 1:00 PM EST",
+     "shortDetail": "11/29 - 1:00 PM EST"
+    }
+   },
+   "week": {
+    "number": 12
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "id": "11",
+       "homeAway": "home",
+       "score": "0",
+       "team": {
+        "id": "11",
+        "abbreviation": "IND",
+        "color": "003b75",
+        "alternateColor": "ffffff"
+       },
+       "records": [
+        {
+         "name": "overall",
+         "type": "total",
+         "summary": "3-8"
+        }
+       ]
+      },
+      {
+       "id": "19",
+       "homeAway": "away",
+       "score": "0",
+       "team": {
+        "id": "19",
+        "abbreviation": "NYG",
+        "color": "003c7f",
+        "alternateColor": "c9243f"
+       },
+       "records": [
+        {
+         "name": "overall",
+         "type": "total",
+         "summary": "6-3-1"
+        }
+       ]
+      }
+     ],
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 0,
+      "type": {
+       "id": "1",
+       "name": "STATUS_SCHEDULED",
+       "state": "pre",
+       "completed": false,
+       "description": "Scheduled",
+       "detail": "Sun, November 29th at 1:00 PM EST",
+       "shortDetail": "11/29 - 1:00 PM EST"
+      },
+      "isTBDFlex": false
+     }
+    }
+   ]
+  }
+ ]
+}

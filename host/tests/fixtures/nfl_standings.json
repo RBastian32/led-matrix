@@ -1,0 +1,325 @@
+{
+ "name": "National Football League",
+ "children": [
+  {
+   "name": "American Football Conference",
+   "children": [
+    {
+     "name": "AFC East",
+     "standings": {
+      "entries": [
+       {
+        "team": {
+         "id": "2",
+         "abbreviation": "BUF"
+        },
+        "stats": [
+         {
+          "name": "losses",
+          "value": 1.0,
+          "displayValue": "1"
+         },
+         {
+          "name": "playoffSeed",
+          "value": 1.0,
+          "displayValue": "1"
+         },
+         {
+          "name": "ties",
+          "value": 0.0,
+          "displayValue": "0"
+         },
+         {
+          "name": "winPercent",
+          "value": 0.90909094,
+          "displayValue": ".909"
+         },
+         {
+          "name": "wins",
+          "value": 10.0,
+          "displayValue": "10"
+         },
+         {
+          "name": "overall",
+          "displayValue": "10-1"
+         }
+        ]
+       },
+       {
+        "team": {
+         "id": "17",
+         "abbreviation": "NE"
+        },
+        "stats": [
+         {
+          "name": "losses",
+          "value": 5.0,
+          "displayValue": "5"
+         },
+         {
+          "name": "playoffSeed",
+          "value": 8.0,
+          "displayValue": "8"
+         },
+         {
+          "name": "ties",
+          "value": 0.0,
+          "displayValue": "0"
+         },
+         {
+          "name": "winPercent",
+          "value": 0.5,
+          "displayValue": ".500"
+         },
+         {
+          "name": "wins",
+          "value": 5.0,
+          "displayValue": "5"
+         },
+         {
+          "name": "overall",
+          "displayValue": "5-5"
+         }
+        ]
+       },
+       {
+        "team": {
+         "id": "20",
+         "abbreviation": "NYJ"
+        },
+        "stats": [
+         {
+          "name": "losses",
+          "value": 8.0,
+          "displayValue": "8"
+         },
+         {
+          "name": "playoffSeed",
+          "value": 12.0,
+          "displayValue": "12"
+         },
+         {
+          "name": "ties",
+          "value": 0.0,
+          "displayValue": "0"
+         },
+         {
+          "name": "winPercent",
+          "value": 0.27272728,
+          "displayValue": ".273"
+         },
+         {
+          "name": "wins",
+          "value": 3.0,
+          "displayValue": "3"
+         },
+         {
+          "name": "overall",
+          "displayValue": "3-8"
+         }
+        ]
+       },
+       {
+        "team": {
+         "id": "15",
+         "abbreviation": "MIA"
+        },
+        "stats": [
+         {
+          "name": "losses",
+          "value": 9.0,
+          "displayValue": "9"
+         },
+         {
+          "name": "playoffSeed",
+          "value": 15.0,
+          "displayValue": "15"
+         },
+         {
+          "name": "ties",
+          "value": 0.0,
+          "displayValue": "0"
+         },
+         {
+          "name": "winPercent",
+          "value": 0.1,
+          "displayValue": ".100"
+         },
+         {
+          "name": "wins",
+          "value": 1.0,
+          "displayValue": "1"
+         },
+         {
+          "name": "overall",
+          "displayValue": "1-9"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "National Football Conference",
+   "children": [
+    {
+     "name": "NFC East",
+     "standings": {
+      "entries": [
+       {
+        "team": {
+         "id": "19",
+         "abbreviation": "NYG"
+        },
+        "stats": [
+         {
+          "name": "losses",
+          "value": 3.0,
+          "displayValue": "3"
+         },
+         {
+          "name": "playoffSeed",
+          "value": 3.0,
+          "displayValue": "3"
+         },
+         {
+          "name": "ties",
+          "value": 1.0,
+          "displayValue": "1"
+         },
+         {
+          "name": "winPercent",
+          "value": 0.65,
+          "displayValue": ".650"
+         },
+         {
+          "name": "wins",
+          "value": 6.0,
+          "displayValue": "6"
+         },
+         {
+          "name": "overall",
+          "displayValue": "6-3-1"
+         }
+        ]
+       },
+       {
+        "team": {
+         "id": "28",
+         "abbreviation": "WSH"
+        },
+        "stats": [
+         {
+          "name": "losses",
+          "value": 5.0,
+          "displayValue": "5"
+         },
+         {
+          "name": "playoffSeed",
+          "value": 10.0,
+          "displayValue": "10"
+         },
+         {
+          "name": "ties",
+          "value": 1.0,
+          "displayValue": "1"
+         },
+         {
+          "name": "winPercent",
+          "value": 0.45,
+          "displayValue": ".450"
+         },
+         {
+          "name": "wins",
+          "value": 4.0,
+          "displayValue": "4"
+         },
+         {
+          "name": "overall",
+          "displayValue": "4-5-1"
+         }
+        ]
+       },
+       {
+        "team": {
+         "id": "6",
+         "abbreviation": "DAL"
+        },
+        "stats": [
+         {
+          "name": "losses",
+          "value": 7.0,
+          "displayValue": "7"
+         },
+         {
+          "name": "playoffSeed",
+          "value": 11.0,
+          "displayValue": "11"
+         },
+         {
+          "name": "ties",
+          "value": 0.0,
+          "displayValue": "0"
+         },
+         {
+          "name": "winPercent",
+          "value": 0.41666666,
+          "displayValue": ".417"
+         },
+         {
+          "name": "wins",
+          "value": 5.0,
+          "displayValue": "5"
+         },
+         {
+          "name": "overall",
+          "displayValue": "5-7"
+         }
+        ]
+       },
+       {
+        "team": {
+         "id": "21",
+         "abbreviation": "PHI"
+        },
+        "stats": [
+         {
+          "name": "losses",
+          "value": 7.0,
+          "displayValue": "7"
+         },
+         {
+          "name": "playoffSeed",
+          "value": 12.0,
+          "displayValue": "12"
+         },
+         {
+          "name": "ties",
+          "value": 0.0,
+          "displayValue": "0"
+         },
+         {
+          "name": "winPercent",
+          "value": 0.36363637,
+          "displayValue": ".364"
+         },
+         {
+          "name": "wins",
+          "value": 4.0,
+          "displayValue": "4"
+         },
+         {
+          "name": "overall",
+          "displayValue": "4-7"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

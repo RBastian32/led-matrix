@@ -40,7 +40,8 @@ def get(url: str, timeout: float) -> io.BytesIO:
         timer = threading.Timer(left, _cut, [connection.sock])
         timer.daemon = True
         timer.start()
-        connection.request("GET", parts.path)
+        query = f"?{parts.query}" if parts.query else ""
+        connection.request("GET", parts.path + query)
         reply = connection.getresponse()
         body = reply.read()
         if time.monotonic() >= deadline:  # the body may be cut short

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from matrixd import protocol
-from matrixd.__main__ import main
+from matrixd.__main__ import build_rotation, load_settings, main
 from matrixd.providers.gpu import NO_GPU
 from matrixd.render.canvas import pixels
 from matrixd.screens.base import Context
@@ -430,3 +430,20 @@ def test_sim_showcase_uses_no_providers(tmp_path, clock, now, providers):
     argv = ["--showcase", "--out", str(out), "--scale", "1", "--seconds", "1"]
     assert sim(argv, clock, now, providers) == 0
     assert all(p.fetches == 0 for p in providers.values())
+
+
+def test_the_favorite_team_comes_from_the_config(run, monkeypatch, tmp_path):
+    teams = []
+    monkeypatch.setattr(
+        "matrixd.__main__.nfl_providers", lambda team: teams.append(team) or {}
+    )
+    path = write_config(tmp_path, top='favorites = { nfl_team = "PHI" }')
+    settings = load_settings(path)
+    build_rotation(settings, 32, 16, None, lambda elapsed: datetime(2026, 11, 26))
+    assert teams == ["PHI"]
+
+
+def test_a_favorite_team_that_is_not_a_string_is_a_bad_config(tmp_path):
+    path = write_config(tmp_path, top="favorites = { nfl_team = 5 }")
+    with pytest.raises(ValueError, match="nfl_team"):
+        load_settings(path)
