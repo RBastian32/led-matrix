@@ -184,12 +184,9 @@ def identity(game: dict, known: dict | None = None) -> dict:
 def fill_abbrs(game: dict, known: dict) -> dict:
     """`game`, with the team names and ids it lacks if it is the `known` game.
 
-    It is that game if nothing rules it out, and the id or a team says so.
+    It is that game when `matches_featured` confirms it.
     """
-    shared = (game.get("id") and game.get("id") == known.get("id")) or any(
-        _shares_team(game, known, side) for side in SIDES
-    )
-    if not (shared and same_game(known, game)):
+    if not matches_featured(known, game):
         return game
     named = identity(game, known)
     return game | {side: (game.get(side) or {}) | named[side] for side in SIDES}

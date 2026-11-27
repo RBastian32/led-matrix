@@ -750,6 +750,32 @@ def test_another_game_against_the_same_opponent_borrows_no_abbreviation():
     assert not rotation.celebrating
 
 
+@pytest.mark.parametrize(
+    ("abbrs", "ids"),
+    [
+        ((None, None), (None, "6")),
+        ((None, "DAL"), (None, "6")),
+        ((None, None), ("21", None)),
+    ],
+)
+def test_a_lone_competitor_id_without_corroboration_borrows_no_team(abbrs, ids):
+    rotation, provider = _scoring_rotation()
+    provider.game = _identified(0, 0)
+    rotation.render(0)
+    provider.game = _identified(3, 0, abbrs=abbrs, ids=ids, id=None, kickoff=None)
+    rotation.render(1)
+    assert not rotation.celebrating
+
+
+def test_a_competitor_id_with_matching_kickoff_keeps_the_game():
+    rotation, provider = _scoring_rotation()
+    provider.game = _identified(0, 0)
+    rotation.render(0)
+    provider.game = _identified(3, 0, **_ONLY_IDS, ids=(None, "6"), kickoff=NOW)
+    rotation.render(1)
+    assert rotation.celebrating
+
+
 def test_other_competitor_ids_are_a_first_sight():
     watch = ScoreWatch("PHI")
     watch.update(_identified(0, 0))

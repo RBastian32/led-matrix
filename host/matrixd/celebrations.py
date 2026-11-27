@@ -93,11 +93,16 @@ def _sprite(draw, left, top, art, colors):
                 draw.point((left + column, top + row), colors[dot])
 
 
-def _fit(canvas, label):
+def _fit(canvas, label, *, margin: int = 0):
     """The largest font for `label`; TINY if even SMALL is too wide."""
     if text_width(label, NORMAL) <= canvas.width - 2:
         return NORMAL
-    return SMALL if text_width(label, SMALL) <= canvas.width else TINY
+    return SMALL if text_width(label, SMALL) <= canvas.width - 2 * margin else TINY
+
+
+def _safety_label(width: int) -> str:
+    """SAFETY if it fits in `width`, else SFTY."""
+    return "SAFETY" if text_width("SAFETY", TINY) <= width else "SFTY"
 
 
 def _legible(color):
@@ -258,17 +263,18 @@ class Celebration:
         return canvas
 
     def _safety_result(self, canvas: Image.Image) -> None:
-        """SAFETY above +2; the word is left out if too wide for the canvas."""
-        word, points = _fit(canvas, "SAFETY"), SMALL
+        """SAFETY (or SFTY on narrow canvases) above +2."""
+        label = _safety_label(canvas.width)
+        word, points = _fit(canvas, label), SMALL
         if word.height + points.height >= canvas.height:  # no room for a gap
             word = points = TINY
-        rows = [("SAFETY", word, _legible(self.color)), ("+2", points, WHITE)]
+        rows = [(label, word, _legible(self.color)), ("+2", points, WHITE)]
         rows = [row for row in rows if text_width(row[0], row[1]) <= canvas.width]
         spare = canvas.height - sum(font.height for _, font, _ in rows)
         gap = min(2, spare) if len(rows) > 1 else 0
         top = (spare - gap) // 2
-        for label, font, color in rows:
-            _centred(canvas, top, label, font, color)
+        for text_label, font, color in rows:
+            _centred(canvas, top, text_label, font, color)
             top += font.height + gap
 
     def _opponent_score(self, canvas: Image.Image) -> None:
@@ -355,7 +361,9 @@ class Celebration:
 
     def _flash(self, canvas: Image.Image, elapsed: float) -> None:
         label = _FLASH_LABELS.get(self.kind, "TD!")
-        font = _fit(canvas, label)
+        if label == "SAFETY":
+            label = _safety_label(canvas.width - 2)
+        font = _fit(canvas, label, margin=1)
         top = (canvas.height - font.height) // 2
         _centred(canvas, top, label, font, SILVER)
         if int(elapsed * 4 + 1e-6) % 2 == 0:

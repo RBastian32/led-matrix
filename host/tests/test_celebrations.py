@@ -172,8 +172,8 @@ def test_good_fits_a_small_canvas(width, height, y, font):
     [
         (24, 16, [(1, "SAFETY", TINY, GREEN), (8, "+2", SMALL, WHITE)]),
         (24, 12, [(0, "SAFETY", TINY, GREEN), (6, "+2", SMALL, WHITE)]),
-        # Too narrow for the word in any font.
-        (21, 16, [(5, "+2", SMALL, WHITE)]),
+        # Too narrow for SAFETY in any font: fall back to SFTY.
+        (21, 16, [(1, "SFTY", SMALL, GREEN), (9, "+2", SMALL, WHITE)]),
         # Too short for two rows of SMALL with a gap.
         (32, 12, [(0, "SAFETY", TINY, GREEN), (7, "+2", TINY, WHITE)]),
     ],
@@ -186,6 +186,37 @@ def test_safety_and_2_points_fit_a_small_canvas(width, height, rows):
         text(expected, width // 2, y, label, font, color, "center")
     drawn = Celebration("safety", width, height, GREEN).draw(2)
     assert drawn.tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "label", "font"),
+    [
+        (32, 16, "SAFETY", SMALL),
+        (32, 12, "SAFETY", SMALL),
+        (24, 16, "SFTY", SMALL),
+        (24, 12, "SFTY", SMALL),
+        (21, 16, "SFTY", SMALL),
+    ],
+)
+def test_short_safety_flash_fits_inside_the_border(width, height, label, font):
+    assert text_width(label, font) <= width - 2
+    assert font.height <= height - 2
+    celebration = Celebration("safety", width, height, GREEN, short=True)
+    text_only = new_canvas(width, height)
+    text(
+        text_only,
+        width // 2,
+        (height - font.height) // 2,
+        label,
+        font,
+        SILVER,
+        "center",
+    )
+    assert celebration.draw(0.25).tobytes() == text_only.tobytes()
+    with_border = celebration.draw(0)
+    assert where(with_border, SILVER) == where(text_only, SILVER)
+    assert with_border.getpixel((0, 0)) == GREEN
+    assert with_border.getpixel((width - 1, height - 1)) == GREEN
 
 
 @pytest.mark.parametrize("eagle", [False, True])
