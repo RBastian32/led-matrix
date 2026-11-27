@@ -66,14 +66,34 @@ def _down(game, width):
 
 
 _IDENTITY = ("id", "kickoff")
+_SIDES = ("away", "home")
+
+
+def _abbr(game: dict, side: str) -> str | None:
+    return (game.get(side) or {}).get("abbr")
+
+
+def keep_scores(game: dict, last: dict) -> dict:
+    """`game`, with the score from `last` for a side that this read lacks."""
+    kept = {}
+    for side in _SIDES:
+        team = game.get(side) or {}
+        if team.get("score") is None:
+            kept[side] = team | {"score": (last.get(side) or {}).get("score")}
+    return game | kept
 
 
 def same_game(a: dict, b: dict) -> bool:
     """Whether two reads are of one game.
 
-    Every field is optional (SPEC §5.4): the ids decide, else the kickoffs, and
-    reads that share neither are taken to match.
+    Every field is optional (SPEC §5.4): different teams on a side rule it out,
+    then the ids decide, else the kickoffs, and reads that share neither are
+    taken to match.
     """
+    for side in _SIDES:
+        teams = _abbr(a, side), _abbr(b, side)
+        if all(teams) and teams[0] != teams[1]:
+            return False
     for key in _IDENTITY:
         if a.get(key) and b.get(key):
             return a[key] == b[key]
@@ -84,7 +104,9 @@ def identity(game: dict, known: dict | None = None) -> dict:
     """What tells `game` from another, keeping what an earlier read of it had."""
     if known is None or not same_game(known, game):
         known = {}
-    return {key: game.get(key) or known.get(key) for key in _IDENTITY}
+    return {key: game.get(key) or known.get(key) for key in _IDENTITY} | {
+        side: {"abbr": _abbr(game, side) or _abbr(known, side)} for side in _SIDES
+    }
 
 
 def _score(team):

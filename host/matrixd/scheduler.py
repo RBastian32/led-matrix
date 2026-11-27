@@ -18,7 +18,13 @@ from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
 from matrixd.screens.local_ai import LocalAi
 from matrixd.screens.nfl_live import PAGE_SECONDS as NFL_LIVE_PAGE_SECONDS
-from matrixd.screens.nfl_live import NflLive, NflSlate, identity, same_game
+from matrixd.screens.nfl_live import (
+    NflLive,
+    NflSlate,
+    identity,
+    keep_scores,
+    same_game,
+)
 from matrixd.screens.nfl_next import PAGE_SECONDS as NFL_PAGE_SECONDS
 from matrixd.screens.nfl_next import NflNext
 from matrixd.screens.vitals import PAGE_SECONDS, Vitals
@@ -240,15 +246,20 @@ class Rotation:
 
     def _track_final(self, ctx: Context, live: dict | None, elapsed: float) -> None:
         if self._final and elapsed >= self._final[1]:
-            self._final = None
+            self._final = self._game = None
         if live:
             self._game = identity(live, self._game)
             self._final = None
         elif self._game is not None and not ctx.nfl_scoreboard_stale:
+            # Every fresh read: the final score can still change.
             for game in self._live.favorite_games(ctx):
                 if game.get("state") == "post" and same_game(self._game, game):
-                    self._final = game, elapsed + 30 * 60
-                    self._game = None
+                    self._game = identity(game, self._game)
+                    if self._final:
+                        last, expires = self._final
+                        self._final = keep_scores(game, last), expires
+                    else:
+                        self._final = game, elapsed + 30 * 60
                     break
 
     def freeze(self) -> None:
@@ -289,8 +300,15 @@ class Rotation:
         data, failed = {}, set()
         for name, provider in self.providers.items():
             try:
+                # A failed Ollama read just has no models.
+                flagged = name != "ollama"
+                was_stale = flagged and provider.stale
                 data[name] = provider.fetch()
-                if name != "ollama":  # a failed Ollama read just has no models
+                # A read that finished in between: the value may be the old one,
+                # which must not pass as fresh.
+                if was_stale and not provider.stale:
+                    data[name] = provider.fetch()
+                if flagged:
                     data[f"{name}_stale"] = provider.stale
             except Exception as error:  # noqa: BLE001 - the loop never dies
                 failed.add(name)

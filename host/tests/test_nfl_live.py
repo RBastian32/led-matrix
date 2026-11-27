@@ -413,3 +413,95 @@ def test_no_flashing_in_quiet_hours(now, quiet, score, kind):
 def test_celebrations_run_at_30_fps(configured, animating):
     assert frame_rate(configured, True) == animating
     assert frame_rate(configured, False) == configured
+
+
+def test_a_winning_score_after_the_final_is_celebrated_and_shown():
+    rotation, provider = _scoring_rotation()
+    provider.game = _scored(21, 21)
+    rotation.render(0)
+    provider.game = _scored(21, 21, state="post")
+    rotation.render(1)
+    assert not rotation.celebrating
+    provider.game = _scored(24, 21, state="post")
+    frame = rotation.render(2)
+    assert frame.tobytes() == Celebration("fg", 32, 16).draw(0).tobytes()
+    final = NflLive("PHI").render_game(Context(32, 16, NOW), provider.game).tobytes()
+    after = 2 + Celebration("fg", 32, 16).seconds
+    assert rotation.render(after).tobytes() == final
+    # A partial read of the final keeps the scores.
+    provider.game = _scored(None, 21, state="post")
+    assert rotation.render(after + 0.1).tobytes() == final
+    # Updates do not extend the final's 30 minutes.
+    rotation.render(1 + 30 * 60)
+    assert rotation.render(2 + 30 * 60).tobytes() != final
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        [(0, []), (None, []), (3, ["fg"])],
+        [(0, []), (6, ["td"]), (None, []), (9, ["fg"]), (11, ["safety"])],
+        # Scored during an outage, however partial the first read after it.
+        [(0, []), ("stale", []), (None, []), (3, []), (6, ["fg"])],
+    ],
+)
+def test_a_missing_score_drops_no_score(reads):
+    watch = ScoreWatch("PHI")
+    for away, kinds in reads:
+        game = None if away == "stale" else _scored(away, 0)
+        assert watch.update(game) == kinds
+
+
+def test_a_recovery_during_a_read_celebrates_nothing_from_the_outage():
+    rotation, provider = _scoring_rotation()
+    provider.game = _scored(0, 0)
+    rotation.render(0)
+    provider.stale = True
+    rotation.render(1)
+
+    def recovers_after_the_read():
+        value = {"games": [provider.game]}  # still the cache
+        provider.stale = False
+        provider.game = _scored(3, 0)
+        provider.fetch = lambda: {"games": [provider.game]}
+        return value
+
+    provider.fetch = recovers_after_the_read
+    rotation.render(2)
+    rotation.render(3)
+    assert not rotation.celebrating
+
+
+def _unnamed(away, home, opponent, **changes):
+    """A read with neither an id nor a kickoff."""
+    game = _scored(away, home, id=None, kickoff=None, **changes)
+    return game | {"home": game["home"] | {"abbr": opponent}}
+
+
+def test_another_opponent_is_a_first_sight():
+    watch = ScoreWatch("PHI")
+    watch.update(_unnamed(0, 0, "DAL"))
+    assert watch.update(_unnamed(3, 0, "CHI")) == []
+    assert watch.update(_unnamed(6, 0, "CHI")) == ["fg"]
+
+
+def test_the_final_of_another_matchup_is_not_taken():
+    current = {"games": [GAME]}
+    provider = SimpleNamespace(fetch=lambda: current, stale=False)
+    rotation = Rotation(
+        build_entries(["clock"], {}, 24, print, nfl_team="PHI"),
+        {"nfl_scoreboard": provider},
+        32,
+        16,
+        lambda _: NOW,
+        print,
+    )
+    rotation.render(0)
+    final = GAME | {"state": "post"}
+    current["games"] = [_unnamed(28, 17, "CHI", state="post"), final]
+    rotation.render(1)
+    assert not rotation.celebrating
+    # The final takes the live screen's turn, after the clock's.
+    frame = rotation.render(11)
+    expected = NflLive("PHI").render_game(Context(32, 16, NOW), final)
+    assert frame.tobytes() == expected.tobytes()

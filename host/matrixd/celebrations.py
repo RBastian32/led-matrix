@@ -67,41 +67,45 @@ class ScoreWatch:
         self._game: dict | None = None  # identity() of the game being watched
         self._scores: dict = {}  # side -> score
         self._after_td: set[str] = set()  # sides whose latest score was a touchdown
-        self._seen = False  # whether a change since the last read counts
+        self._unseen: set[str] = set()  # sides whose next change was not seen
 
     def update(self, game: dict | None) -> list[str]:
         """The celebrations for what changed, the favorite's first.
 
-        None for `game` (no data, or stale data) makes the next read a first
-        sight, whose changes are not celebrated.
+        None for `game` (no data, or stale data) makes each side's next score
+        a first sight, whose change is not celebrated. A score missing from a
+        read leaves the last one standing.
         """
         if game is None:
-            self._seen = False
+            self._unseen = {"away", "home"}
             return []
         if self._game is None or not same_game(self._game, game):
             self._scores = {}  # nothing to compare: a first sight
             self._after_td.clear()
         self._game = identity(game, self._game)
-        teams = {side: game.get(side) or {} for side in ("away", "home")}
-        scores = {side: team.get("score") for side, team in teams.items()}
-        last, self._scores = self._scores, scores
-        seen, self._seen = self._seen, True
         found = []  # (is the opponent's, kind): the favorite's sorts first
-        for side, new in scores.items():
-            old = last.get(side)
-            if None in (new, old) or new == old:
+        for side in ("away", "home"):
+            team = game.get(side) or {}
+            new = team.get("score")
+            if new is None:
+                continue
+            old = self._scores.get(side)
+            self._scores[side] = new
+            seen = side not in self._unseen
+            self._unseen.discard(side)
+            if old is None or new == old:
                 continue
             points = new - old
             kind = _BY_POINTS.get(points)
             # After a touchdown, +2 is the try, whenever it shows up.
-            if kind and not (points == 2 and side in self._after_td):
-                ours = teams[side].get("abbr") == self.team
+            if seen and kind and not (points == 2 and side in self._after_td):
+                ours = team.get("abbr") == self.team
                 found.append((not ours, kind if ours else "opponent"))
             if points == 6:  # 7 and 8 already include the try
                 self._after_td.add(side)
             else:
                 self._after_td.discard(side)
-        return [kind for _, kind in sorted(found)] if seen else []
+        return [kind for _, kind in sorted(found)]
 
 
 class Celebration:
