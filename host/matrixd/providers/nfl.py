@@ -8,9 +8,10 @@ main list fails the read.
 import json
 import re
 from datetime import UTC, datetime
+from operator import itemgetter
 
 from matrixd.providers.base import Provider
-from matrixd.providers.ollama import get
+from matrixd.providers.web import get
 from matrixd.render.color import ensure_visible
 
 _SITE = "https://site.api.espn.com/apis"
@@ -40,7 +41,7 @@ def _text(value) -> str | None:
 
 
 def _int(value) -> int | None:
-    """value as a whole number; the schedule wraps a score in {"value": ...}."""
+    """value as a whole number, which may be wrapped as {"value": ...}."""
     if isinstance(value, dict):
         value = value.get("value")
     if isinstance(value, bool):
@@ -83,6 +84,11 @@ def _side(competitor: dict) -> dict:
     }
 
 
+def _status(event: dict, competition: dict) -> dict:
+    """The scoreboard has it on the event, the schedule only on the competition."""
+    return _dict(event.get("status")) or _dict(competition.get("status"))
+
+
 def _game(event) -> dict | None:
     """One game of the scoreboard or a schedule, or None if event is not one.
 
@@ -96,7 +102,7 @@ def _game(event) -> dict | None:
     if not competitions or not isinstance(competitions[0], dict):
         return None
     competition = competitions[0]
-    status = _dict(event.get("status")) or _dict(competition.get("status"))
+    status = _status(event, competition)
     status_type = _dict(status.get("type"))
     state = status_type.get("state")
     state = state if state in ("pre", "in", "post") else None
@@ -135,7 +141,7 @@ class _EspnProvider(Provider):
     """colors: {abbreviation: (color, alt_color)}, shared between the providers.
 
     Only some replies carry team colours, so each fetch() fills in the ones that
-    any of them has seen.
+    the scoreboard or the schedule has seen.
     """
 
     poll_interval = IDLE_POLL_S
@@ -207,17 +213,14 @@ class ScheduleProvider(_EspnProvider):
                 upcoming.append(game)
             elif game["state"] == "post":
                 competition = _first(event.get("competitions"))
-                status = _dict(event.get("status") or competition.get("status"))
+                status = _status(event, competition)
                 # False for a game that was postponed or canceled.
                 if _dict(status.get("type")).get("completed") is not False:
                     played.append(game)
         team = _dict(data.get("team"))
         if color := _colour(team.get("color")):
             self._colors.setdefault(self._team, (color, WHITE))
-
-        def kickoff(game):
-            return game["kickoff"]
-
+        kickoff = itemgetter("kickoff")
         return {
             "next": min(upcoming, key=kickoff, default=None),
             "last": max(played, key=kickoff, default=None),
@@ -280,10 +283,7 @@ class StandingsProvider(_EspnProvider):
                     value["records"][abbr] = record
                 team = {
                     "abbr": abbr,
-                    **{
-                        key: _int(stats.get(key, {}).get("value"))
-                        for key in ("wins", "losses", "ties")
-                    },
+                    **{key: _int(stats.get(key)) for key in ("wins", "losses", "ties")},
                     "record": record,
                     "color": WHITE,
                     "alt_color": WHITE,

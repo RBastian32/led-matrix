@@ -1,68 +1,12 @@
 """The models Ollama has loaded (GET /api/ps)."""
 
-import contextlib
-import http.client
-import io
 import json
-import socket
-import ssl
-import threading
-import time
-import urllib.parse
-
-import truststore
 
 from matrixd.providers.base import Provider
+from matrixd.providers.web import get
 
 # config.example.toml [ollama] base_url overrides it.
 DEFAULT_BASE_URL = "http://localhost:11434"
-
-
-def _cut(sock: socket.socket) -> None:
-    with contextlib.suppress(OSError):  # already closed
-        sock.shutdown(socket.SHUT_RDWR)  # wakes a read blocked in another thread
-
-
-def get(url: str, timeout: float) -> io.BytesIO:
-    """GET url, allowing `timeout` seconds for the whole exchange.
-
-    A socket timeout bounds only each wait, so a reply that trickles in would
-    never end: a timer shuts the socket down at the deadline instead. It can
-    only start once connected; connecting has the socket timeout (per address).
-    """
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme == "https":
-        # The OS's certificates: some Python installs, as on a Mac, have none.
-        connection = http.client.HTTPSConnection(
-            parts.netloc,
-            timeout=timeout,
-            context=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
-        )
-    else:
-        connection = {"http": http.client.HTTPConnection}[parts.scheme](
-            parts.netloc, timeout=timeout
-        )
-    deadline = time.monotonic() + timeout
-    timer = None
-    try:
-        connection.connect()
-        left = max(0.0, deadline - time.monotonic())
-        timer = threading.Timer(left, _cut, [connection.sock])
-        timer.daemon = True
-        timer.start()
-        query = f"?{parts.query}" if parts.query else ""
-        connection.request("GET", parts.path + query)
-        reply = connection.getresponse()
-        body = reply.read()
-        if time.monotonic() >= deadline:  # the body may be cut short
-            raise TimeoutError(f"no complete reply in {timeout} s")
-        if reply.status != 200:
-            raise OSError(f"HTTP {reply.status} {reply.reason}")
-        return io.BytesIO(body)
-    finally:
-        if timer:
-            timer.cancel()
-        connection.close()
 
 
 def _size(value) -> int | None:

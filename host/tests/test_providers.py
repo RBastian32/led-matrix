@@ -20,8 +20,9 @@ import pytest
 import truststore
 from matrixd.providers.base import MAX_BACKOFF_S, MAX_TIMEOUT_S, Provider
 from matrixd.providers.gpu import NO_GPU, GpuProvider
-from matrixd.providers.ollama import DEFAULT_BASE_URL, OllamaProvider, get
+from matrixd.providers.ollama import DEFAULT_BASE_URL, OllamaProvider
 from matrixd.providers.system import SystemProvider
+from matrixd.providers.web import get
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 

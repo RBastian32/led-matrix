@@ -373,25 +373,17 @@ def test_colours_seen_on_the_scoreboard_fill_in_the_others(providers):
     assert read(providers, "nfl_schedule")["next"]["home"]["color"] == WHITE
     read(providers, "nfl_scoreboard")
 
+    sides = {
+        side["abbr"]: side
+        for game in read(providers, "nfl_scoreboard")["games"]
+        for side in (game["home"], game["away"])
+    }
     arizona = read(providers, "nfl_schedule")["next"]["home"]
-    scoreboard = read(providers, "nfl_scoreboard")["games"]
-    expected = next(
-        side
-        for g in scoreboard
-        for side in (g["home"], g["away"])
-        if side["abbr"] == "ARI"
-    )
-    assert arizona["color"] == expected["color"] != WHITE
-    assert arizona["alt_color"] == expected["alt_color"]
+    assert arizona["color"] == sides["ARI"]["color"] != WHITE
+    assert arizona["alt_color"] == sides["ARI"]["alt_color"]
 
-    dallas = next(
-        side
-        for g in scoreboard
-        for side in (g["home"], g["away"])
-        if side["abbr"] == "DAL"
-    )
     teams = {t["abbr"]: t for t in read(providers, "nfl_standings")["teams"]}
-    assert teams["DAL"]["color"] == dallas["color"] != WHITE
+    assert teams["DAL"]["color"] == sides["DAL"]["color"] != WHITE
 
 
 def test_schedule_gives_the_favorites_colour(providers):
