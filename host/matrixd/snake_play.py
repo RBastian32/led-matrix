@@ -2,7 +2,6 @@
 
 import argparse
 import contextlib
-import io
 import os
 import select
 import signal
@@ -150,8 +149,10 @@ class Session:
             return draw_over(*self._size, self.game.score, self.best)
         return draw(self.game)
 
-    def summary(self) -> str:
-        return f"score {self.game.score}, best {max(self.best, self.game.score)}"
+    @property
+    def shown_best(self) -> int:
+        """The high score, counting the game being played."""
+        return max(self.best, self.game.score)
 
     def text(self, status: str) -> str:
         """What the terminal shows."""
@@ -159,7 +160,7 @@ class Session:
             "ready": "Press an arrow to start.",
             "playing": "",
             "paused": "PAUSED - space to go on.",
-            "over": f"GAME OVER - {self.summary()}"
+            "over": f"GAME OVER - score {self.game.score}, best {self.shown_best}"
             f"{' (new best!)' if self._new_best else ''} - Enter to play again.",
         }[self.state]
         lines = [
@@ -167,7 +168,7 @@ class Session:
             "",
             "arrows steer   space pauses   Enter restarts   q or Ctrl+C quits",
             "",
-            f"score {self.game.score}   best {max(self.best, self.game.score)}",
+            f"score {self.game.score}   best {self.shown_best}",
             state,
             status,
             self.error or "",
@@ -295,8 +296,7 @@ def _play_on_panel(
         console.keys(session.wait(clock()))
 
 
-def _play_in_window(console: _Console, scale: int, stopped) -> tuple[int, str]:
-    """(exit code, the window's error messages)."""
+def _play_in_window(console: _Console, scale: int, stopped, report) -> int:
     session = console.session
 
     def render(elapsed: float) -> Image.Image:
@@ -305,30 +305,25 @@ def _play_in_window(console: _Console, scale: int, stopped) -> tuple[int, str]:
         console.show("simulator: keep this terminal in front to steer")
         return session.frame()
 
-    # Kept until the terminal's own screen is gone, which would take them along.
-    errors = io.StringIO()
-    with contextlib.redirect_stderr(errors):
-        code = show_window(
-            render,
-            scale,
-            SIM_FPS,
-            None,
-            console.clock,
-            done=lambda: session.quit or stopped(),
-        )
-    return code, errors.getvalue()
+    return show_window(
+        render,
+        scale,
+        SIM_FPS,
+        None,
+        console.clock,
+        done=lambda: session.quit or stopped(),
+        report=report,
+    )
 
 
 def snake_command(
     args: argparse.Namespace,
     width: int,
     height: int,
-    serial_port: str,
     settings: dict,
+    connect: Callable[..., Transport],  # (brightness, log=) -> the panel link
     *,
     clock,
-    list_ports,
-    open_port,
     open_terminal,
     highscore: Path,
 ) -> int:
@@ -338,46 +333,45 @@ def snake_command(
     except (TerminalError, ValueError) as error:
         print(f"matrixd snake: {error}", file=sys.stderr)
         return 2
-    code, errors = 0, ""
+    code = 0
+    # Kept until the terminal's own screen is gone, which would take them along.
+    errors: list[str] = []
     with _stop_signals() as stopped:
-        lease = None
-        if not args.sim:
-            try:
-                lease = request_release(settings["control_port"])
-            except ControlError as error:
-                print(f"matrixd snake: {error}", file=sys.stderr)
-                return 1
+        lease = link = None
         status = "looking for the matrix"
 
         def log(message: str) -> None:
             nonlocal status
             status = message
 
-        link = Transport(
-            width,
-            height,
-            serial_port,
-            settings["brightness"],
-            clock=clock,
-            list_ports=list_ports,
-            open_port=open_port,
-            log=log,
-        )
+        if not args.sim:
+            try:
+                lease = request_release(settings["control_port"])
+            except ControlError as error:
+                print(f"matrixd snake: {error}", file=sys.stderr)
+                return 1
+            link = connect(settings["brightness"], log=log)
         try:
             with terminal:
                 console = _Console(session, terminal, clock)
                 if args.sim:
-                    code, errors = _play_in_window(console, args.scale, stopped)
+                    code = _play_in_window(
+                        console,
+                        args.scale,
+                        stopped,
+                        lambda reason, hint: errors.append(reason),
+                    )
                 else:
                     _play_on_panel(console, link, lambda: status, stopped)
         finally:
             session.finish()
-            link.close()
+            if link is not None:
+                link.close()
             if lease is not None:
                 lease.close()  # Only now: 'matrixd run' opens the port again.
     with contextlib.suppress(OSError):  # The window may be gone.
-        print(errors, end="", file=sys.stderr)
-        print(session.summary())
-        if session.error:
-            print(f"matrixd snake: {session.error}", file=sys.stderr)
+        print(f"score {session.game.score}, best {session.shown_best}")
+        for error in [*errors, session.error]:
+            if error:
+                print(f"matrixd snake: {error}", file=sys.stderr)
     return code

@@ -87,6 +87,10 @@ def write_pngs(render: Render, out: str, scale: int, fps: int, seconds: float) -
     return 0
 
 
+def _report(reason: str, hint: str) -> None:
+    print(f"matrixd sim: {reason}{hint}", file=sys.stderr)
+
+
 def show_window(
     render: Render,
     scale: int,
@@ -95,11 +99,13 @@ def show_window(
     clock=time.monotonic,
     animating: Callable[[], bool] = lambda: False,
     done: Callable[[], bool] = lambda: False,
+    report: Callable[[str, str], None] = _report,
 ) -> int:
     """Shows the frames until the window closes, `seconds` pass or done().
 
     While animating() is true, the frame rate is the animation one.
-    Returns 1 if a frame cannot be rendered or shown.
+    Returns 1 if a frame cannot be rendered or shown, after report(reason,
+    hint), where the hint is advice that only 'sim' can follow.
     """
     try:
         # Imported here: only the window needs Tk.
@@ -107,11 +113,11 @@ def show_window(
 
         from PIL import ImageTk
     except ImportError as error:
-        return _no_window(error)
+        return _no_window(error, report)
     try:
         root = tkinter.Tk()
     except tkinter.TclError as error:  # No usable display, or a broken Tk.
-        return _no_window(error)
+        return _no_window(error, report)
 
     root.title("matrixd sim")
     root.resizable(False, False)
@@ -157,15 +163,13 @@ def show_window(
     finally:
         signal.signal(signal.SIGINT, previous)
     if failure is not None:
-        print(f"matrixd sim: cannot show a frame: {failure!r}", file=sys.stderr)
+        report(f"cannot show a frame: {failure!r}", "")
         return 1
     return 0
 
 
-def _no_window(error: Exception) -> int:
-    print(
-        f"matrixd sim: cannot open a window ({error}); "
-        "use --out DIR to write PNG files instead",
-        file=sys.stderr,
+def _no_window(error: Exception, report: Callable[[str, str], None]) -> int:
+    report(
+        f"cannot open a window ({error})", "; use --out DIR to write PNG files instead"
     )
     return 1

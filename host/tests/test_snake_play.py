@@ -6,7 +6,6 @@ import signal
 import socket
 import stat
 import sys
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -227,43 +226,44 @@ class FakeTerminal:
         self.written.append(text)
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+class Food:
+    """Puts food at `first`, then always in the first free cell, out of the way."""
 
-
-class CornerFood:
-    """Puts every food in the first free cell, out of the way."""
+    def __init__(self, first=None):
+        self.first = first
 
     def choice(self, cells):
-        return cells[0]
+        cell, self.first = self.first or cells[0], None
+        return cell
 
 
 @pytest.fixture(autouse=True)
 def food(monkeypatch):
-    monkeypatch.setattr("matrixd.snake_play.Random", lambda seed: CornerFood())
+    def place(first=None):
+        monkeypatch.setattr("matrixd.snake_play.Random", lambda seed: Food(first))
+
+    place()
+    return place
 
 
 @pytest.fixture
-def config(tmp_path):
+def config(tmp_path, free_port):
     path = tmp_path / "c.toml"
     path.write_text(
-        f"control_port = {free_port()}\nbrightness = 30\n"
+        f"control_port = {free_port}\nbrightness = 30\n"
         "[panel]\nwidth = 32\nheight = 16\n"
     )
     return str(path)
 
 
 @pytest.fixture
-def snake(board, clock, config, path):
+def snake(run, config, path):
     def snake(terminal, *argv):
-        return main(
-            ["snake", "--config", config, *argv],
-            clock=clock,
-            sleep=clock.sleep,
-            list_ports=board.list_ports,
-            open_port=board.open_port,
+        return run(
+            "snake",
+            "--config",
+            config,
+            *argv,
             open_terminal=lambda: terminal,
             highscore=path,
         )
@@ -301,8 +301,8 @@ def test_ctrl_c_quits_and_restores(snake, board, clock):
 
 
 @pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="no SIGHUP")
-def test_a_closed_window_keeps_the_score(snake, board, clock, path, monkeypatch):
-    monkeypatch.setattr("matrixd.snake_play.Random", lambda seed: AheadFood())
+def test_a_closed_window_keeps_the_score(snake, clock, path, food):
+    food(first=(17, 8))  # just right of the head
     terminal = FakeTerminal(clock, [(0.5, RIGHT_KEY)])
     terminal.on_read = lambda into: into > 1.0 and signal.raise_signal(signal.SIGHUP)
 
@@ -312,19 +312,6 @@ def test_a_closed_window_keeps_the_score(snake, board, clock, path, monkeypatch)
     terminal.write = gone
     assert snake(terminal) == 0
     assert load_best(path) == 1
-
-
-class AheadFood:
-    """Puts the first food just right of the head."""
-
-    def __init__(self):
-        self.first = True
-
-    def choice(self, cells):
-        if self.first:
-            self.first = False
-            return (17, 8)
-        return cells[0]
 
 
 def test_end_of_input_quits(snake, clock):
@@ -358,14 +345,12 @@ def test_takes_the_port_from_a_running_daemon(snake, board, clock, config, monke
 
 
 def test_a_daemon_that_does_not_answer_is_an_error(
-    snake, board, clock, config, monkeypatch, capsys
+    snake, board, clock, free_port, monkeypatch, capsys
 ):
     monkeypatch.setattr("matrixd.control.RELEASE_TIMEOUT_S", 0.05)
-    with Path(config).open("rb") as f:
-        port = tomllib.load(f)["control_port"]
     terminal = FakeTerminal(clock, [])
     with socket.socket() as mute:
-        mute.bind(("127.0.0.1", port))
+        mute.bind(("127.0.0.1", free_port))
         mute.listen()
         assert snake(terminal) == 1
     assert board.opened == []
@@ -397,6 +382,17 @@ def test_sim_plays_in_a_window_without_a_board(
     assert fake_tk.roots[0].destroyed
     assert board.opened == []
     assert terminal.exited
+
+
+def test_sim_without_a_window_says_why(snake, clock, fake_tk, capsys):
+    def no_display():
+        raise fake_tk.TclError("no display")
+
+    fake_tk.Tk = no_display
+    assert snake(FakeTerminal(clock, []), "--sim") == 1
+    err = capsys.readouterr().err
+    assert "matrixd snake: cannot open a window (no display)" in err
+    assert "--out" not in err  # snake has no such option
 
 
 def test_sim_closing_the_window_ends_the_game(snake, clock, fake_tk):
@@ -465,9 +461,11 @@ def test_terminal_refuses_a_pipe(tmp_path):
         Terminal(stdin, io.StringIO())
 
 
-def test_run_still_works_when_its_control_port_is_taken(board, clock, tmp_path, capsys):
+def test_run_still_works_when_its_control_port_is_taken(
+    run, board, clock, tmp_path, capsys
+):
     other = ControlServer(0, print)
-    port = other.port
+    port = other.address[1]
     config = tmp_path / "c.toml"
     config.write_text(f"control_port = {port}\n[panel]\nwidth = 32\nheight = 16\n")
 
@@ -477,16 +475,7 @@ def test_run_still_works_when_its_control_port_is_taken(board, clock, tmp_path, 
             raise KeyboardInterrupt
 
     try:
-        assert (
-            main(
-                ["run", "--config", str(config)],
-                clock=clock,
-                sleep=sleep,
-                list_ports=board.list_ports,
-                open_port=board.open_port,
-            )
-            == 0
-        )
+        assert run("run", "--config", str(config), sleep=sleep) == 0
     finally:
         other.close()
     assert str(port) in capsys.readouterr().err

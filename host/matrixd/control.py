@@ -49,10 +49,6 @@ class ControlServer:
         """Where it listens; only when the port could be taken."""
         return self._listener.getsockname()
 
-    @property
-    def port(self) -> int:
-        return self.address[1]
-
     def poll(self, release: Callable[[], None]) -> bool:
         """True while the serial port is lent out.
 

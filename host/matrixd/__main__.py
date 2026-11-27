@@ -356,14 +356,14 @@ def stream(
         # error must not add a last frame.
         # The first pass always runs, so even a tiny duration polls once.
         while frame == 0 or next_tick < end - 1e-6:
-            if lent is None or not lent.poll(link.close):
+            if lent is not None and lent.poll(link.close):
+                period = 1 / fps
+            else:
                 link.poll(end)
                 payload = protocol.pack_frame(render(frame, next_tick - start))
                 period = 1 / celebrations.frame_rate(fps, animating())
                 if clock() < end:  # Checked after rendering, just before the write.
                     sent += link.send_frame(payload, period)
-            else:
-                period = 1 / fps
             frame += 1
             next_tick += period
             now = clock()
@@ -471,23 +471,8 @@ def main(
                 f"--scale {args.scale} makes too large an image; "
                 f"the largest scale for this panel is {largest}"
             )
-    if args.command == "snake":
-        return snake_command(
-            args,
-            width,
-            height,
-            serial_port,
-            settings,
-            clock=clock,
-            list_ports=list_ports,
-            open_port=open_port,
-            open_terminal=open_terminal,
-            highscore=highscore,
-        )
-    if args.command == "sim":
-        return sim_command(args, width, height, settings, clock, sleep, providers, now)
 
-    def connect(brightness: int | None) -> Transport:
+    def connect(brightness: int | None, log=_log) -> Transport:
         return Transport(
             width,
             height,
@@ -496,8 +481,22 @@ def main(
             clock=clock,
             list_ports=list_ports,
             open_port=open_port,
-            log=_log,
+            log=log,
         )
+
+    if args.command == "snake":
+        return snake_command(
+            args,
+            width,
+            height,
+            settings,
+            connect,
+            clock=clock,
+            open_terminal=open_terminal,
+            highscore=highscore,
+        )
+    if args.command == "sim":
+        return sim_command(args, width, height, settings, clock, sleep, providers, now)
 
     if args.command == "run":
         rotation = build_rotation(

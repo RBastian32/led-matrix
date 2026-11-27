@@ -2,18 +2,11 @@
 
 import socket
 import threading
-from pathlib import Path
 
 import pytest
 from matrixd import protocol
-from matrixd.__main__ import load_settings, main
+from matrixd.__main__ import load_settings
 from matrixd.control import ControlError, ControlServer, request_release
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 @pytest.fixture
@@ -29,7 +22,7 @@ def server(logs):
 
 
 def connect(server, data=b"release\n"):
-    client = socket.create_connection(("127.0.0.1", server.port), timeout=2)
+    client = socket.create_connection(("127.0.0.1", server.address[1]), timeout=2)
     client.sendall(data)
     return client
 
@@ -115,15 +108,15 @@ def test_held_until_the_last_client_leaves(server):
 
 
 def test_a_taken_port_is_logged_not_fatal(server, logs):
-    other = ControlServer(server.port, logs.append)
+    other = ControlServer(server.address[1], logs.append)
     assert other.poll(lambda: None) is False
     other.close()
     assert len(logs) == 1
-    assert str(server.port) in logs[0]
+    assert str(server.address[1]) in logs[0]
 
 
-def test_request_release_without_a_daemon_returns_none():
-    assert request_release(free_port()) is None
+def test_request_release_without_a_daemon_returns_none(free_port):
+    assert request_release(free_port) is None
 
 
 def test_request_release_waits_for_the_answer(server):
@@ -137,7 +130,7 @@ def test_request_release_waits_for_the_answer(server):
     thread = threading.Thread(target=serve)
     thread.start()
     try:
-        lease = request_release(server.port)
+        lease = request_release(server.address[1])
         assert lease is not None
         lease.close()
     finally:
@@ -173,9 +166,11 @@ def test_request_release_fails_on_another_program(answer):
         thread.join()
 
 
-def write_config(tmp_path, top=""):
+def write_config(tmp_path, top="", rotation=""):
     path = tmp_path / "c.toml"
-    path.write_text(f"{top}\n[panel]\nwidth = 32\nheight = 16\n[rotation]\n")
+    path.write_text(
+        f"{top}\n[panel]\nwidth = 32\nheight = 16\n[rotation]\n{rotation}\n"
+    )
     return str(path)
 
 
@@ -192,10 +187,9 @@ def test_a_bad_control_port_is_a_config_error(tmp_path, value):
         load_settings(config)
 
 
-def test_run_releases_the_port_and_resumes(board, clock, tmp_path, capsys):
-    port = free_port()
-    config = write_config(tmp_path, f"control_port = {port}")
-    Path(config).write_text(Path(config).read_text() + 'screens = ["clock"]\n')
+def test_run_releases_the_port_and_resumes(run, board, clock, free_port, tmp_path):
+    port = free_port
+    config = write_config(tmp_path, f"control_port = {port}", 'screens = ["clock"]')
     state = {"client": None, "ticks": 0, "phase": "before", "since": 0}
     seen = {}
 
@@ -225,16 +219,7 @@ def test_run_releases_the_port_and_resumes(board, clock, tmp_path, capsys):
         elif state["phase"] == "back" and state["ticks"] == state["since"] + 50:
             raise KeyboardInterrupt
 
-    assert (
-        main(
-            ["run", "--config", config],
-            clock=clock,
-            sleep=sleep,
-            list_ports=board.list_ports,
-            open_port=board.open_port,
-        )
-        == 0
-    )
+    assert run("run", "--config", config, sleep=sleep) == 0
     assert seen["closed"]
     assert seen["quiet"]  # nothing written while the game has the port
     assert seen["opened"] == 1

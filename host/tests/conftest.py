@@ -1,5 +1,6 @@
 """Fakes for the serial link, and the golden-image fixture."""
 
+import socket
 import struct
 import sys
 from pathlib import Path
@@ -8,7 +9,7 @@ from types import ModuleType, SimpleNamespace
 import PIL
 import pytest
 from matrixd import __main__ as cli
-from matrixd import protocol
+from matrixd import control, protocol
 from matrixd.__main__ import main
 from matrixd.transport import READ_TIMEOUT_S, WRITE_TIMEOUT_S
 from PIL import Image, ImageChops
@@ -148,8 +149,18 @@ def private_control_port(monkeypatch):
     """Tests never take the control port of a real 'matrixd run'."""
     server = cli.ControlServer
     monkeypatch.setattr(
-        cli, "ControlServer", lambda port, log: server(0 if port == 7337 else port, log)
+        cli,
+        "ControlServer",
+        lambda port, log: server(0 if port == control.DEFAULT_PORT else port, log),
     )
+
+
+@pytest.fixture
+def free_port():
+    """A localhost port that nothing listens on."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 @pytest.fixture
@@ -164,13 +175,14 @@ def board(clock):
 
 @pytest.fixture
 def run(board, clock):
-    def run(*argv, sleep=clock.sleep):
+    def run(*argv, sleep=clock.sleep, **injected):
         return main(
             list(argv),
             clock=clock,
             sleep=sleep,
             list_ports=board.list_ports,
             open_port=board.open_port,
+            **injected,
         )
 
     return run
