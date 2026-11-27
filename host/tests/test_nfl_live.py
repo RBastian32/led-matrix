@@ -47,15 +47,19 @@ def test_live_golden(name, elapsed, changes, golden):
         (6, "10:00", "2OT", "4th & Goal", "4&GOAL"),
         (6, "7:42", "2OT", "3rd & 10", "3RD&10"),
         (3, None, "Q3", None, ""),
+        (5, None, "OT", None, ""),
         (0, "7:42", "", None, ""),
     ],
 )
 @pytest.mark.parametrize("red_zone", [False, True])
 def test_live_situation_fits(period, clock, prefix, down, shown_down, red_zone):
     ctx = Context(32, 16, NOW, 5)
-    game = GAME | dict(
-        period=period, clock=clock, down_distance=down, red_zone=red_zone
-    )
+    game = GAME | {
+        "period": period,
+        "clock": clock,
+        "down_distance": down,
+        "red_zone": red_zone,
+    }
     frame = NflLive("PHI").render_game(ctx, game)
     inset = int(red_zone)
     width = ctx.width - 2 * inset

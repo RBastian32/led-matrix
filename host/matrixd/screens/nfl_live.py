@@ -119,7 +119,12 @@ class NflLive(Screen):
                 text(canvas, ctx.width - 4, 6, "F", TINY, WHITE)
         elif "HALFTIME" in (game.get("detail") or "").upper():
             if game.get("red_zone") or text_width("HALFTIME", TINY) > ctx.width:
-                font = NORMAL if text_width("HALF", NORMAL) <= ctx.width - 2 else TINY
+                font = (
+                    NORMAL
+                    if text_width("HALF", NORMAL) <= ctx.width - 2
+                    and 5 + NORMAL.height < ctx.height
+                    else TINY
+                )
                 _draw_line(canvas, "HALF", 5, font=font)
             else:
                 _draw_line(canvas, "HALFTIME", 5, left=0, right=0)
