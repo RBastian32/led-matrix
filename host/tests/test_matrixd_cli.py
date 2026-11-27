@@ -1,7 +1,7 @@
 import pytest
 from matrixd.__main__ import build_parser, main
 
-SUBCOMMANDS = ["run", "sim", "send-test", "list-ports"]
+SUBCOMMANDS = ["run", "sim", "send-test", "snake", "list-ports"]
 
 
 def test_help_lists_all_subcommands(capsys):

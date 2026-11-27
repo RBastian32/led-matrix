@@ -11,9 +11,10 @@ from pathlib import Path
 
 from serial.tools import list_ports as serial_list_ports
 
-from matrixd import celebrations, protocol
+from matrixd import celebrations, control, protocol
 from matrixd.animations import ANIMATIONS, Demo
 from matrixd.celebrations import Celebration
+from matrixd.control import ControlServer
 from matrixd.patterns import PATTERNS
 from matrixd.providers.gpu import GpuProvider
 from matrixd.providers.nfl import nfl_providers, team_abbr
@@ -27,6 +28,7 @@ from matrixd.screens.local_ai import DEFAULT_VRAM_TOTAL_GB
 from matrixd.screens.nfl_next import favorite_color
 from matrixd.showcase import Showcase
 from matrixd.sim import largest_scale, show_window, write_pngs
+from matrixd.snake_play import DEFAULT_HIGHSCORE, Terminal, snake_command
 from matrixd.transport import Transport, is_matrix, open_serial, usb_product
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.example.toml"
@@ -128,8 +130,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--seed", type=int, help="animation random seed (default random)"
     )
 
+    snake = sub.add_parser("snake", help="play Snake on the panel")
+    snake.add_argument(
+        "--sim", action="store_true", help="no hardware: show the game in a window"
+    )
+    snake.add_argument(
+        "--scale", type=_positive_int, default=12, help="pixel scale for --sim"
+    )
+
     ports = sub.add_parser("list-ports", help="list serial ports")
-    for command in (run, sim, send_test, ports):
+    for command in (run, sim, send_test, snake, ports):
         command.add_argument(
             "--config", default=DEFAULT_CONFIG, help="path to the config TOML"
         )
@@ -177,7 +187,7 @@ def _quiet_hours(table) -> tuple[day_time, day_time] | None:
 
 
 def load_settings(path: str | Path) -> dict:
-    """What run and sim need besides load_config; ValueError if unusable.
+    """What run, sim and snake need besides load_config; ValueError if unusable.
 
     load_config must have accepted the file first.
     """
@@ -190,6 +200,7 @@ def load_settings(path: str | Path) -> dict:
         settings = {
             "fps": config.get("fps", DEFAULT_FPS),
             "brightness": config.get("brightness"),
+            "control_port": config.get("control_port", control.DEFAULT_PORT),
             "screens": rotation.get("screens", list(DEFAULT_SCREENS)),
             "durations": rotation.get("durations", {}),
             "vram_total_gb": ollama.get("vram_total_gb", DEFAULT_VRAM_TOTAL_GB),
@@ -201,6 +212,8 @@ def load_settings(path: str | Path) -> dict:
             "fps": type(settings["fps"]) is int and settings["fps"] > 0,
             "brightness": brightness is None
             or (type(brightness) is int and 0 <= brightness <= 100),
+            "control_port": type(settings["control_port"]) is int
+            and 0 < settings["control_port"] <= 0xFFFF,
             "[rotation] screens": isinstance(screens, list)
             and all(isinstance(name, str) for name in screens),
             "[rotation.durations]": all(
@@ -328,10 +341,12 @@ def stream(
     clock,
     sleep,
     animating=lambda: False,
+    lent: ControlServer | None = None,
 ) -> int:
     """Streams render's frames for `seconds` or until Ctrl+C, then sums up.
 
-    While animating() is true, the frame rate is the animation one.
+    While animating() is true, the frame rate is the animation one. While
+    `lent` has lent out the serial port, nothing is rendered or sent.
     """
     start = next_tick = clock()
     end = next_tick + seconds
@@ -341,11 +356,14 @@ def stream(
         # error must not add a last frame.
         # The first pass always runs, so even a tiny duration polls once.
         while frame == 0 or next_tick < end - 1e-6:
-            link.poll(end)
-            payload = protocol.pack_frame(render(frame, next_tick - start))
-            period = 1 / celebrations.frame_rate(fps, animating())
-            if clock() < end:  # Checked after rendering, just before the write.
-                sent += link.send_frame(payload, period)
+            if lent is None or not lent.poll(link.close):
+                link.poll(end)
+                payload = protocol.pack_frame(render(frame, next_tick - start))
+                period = 1 / celebrations.frame_rate(fps, animating())
+                if clock() < end:  # Checked after rendering, just before the write.
+                    sent += link.send_frame(payload, period)
+            else:
+                period = 1 / fps
             frame += 1
             next_tick += period
             now = clock()
@@ -422,6 +440,8 @@ def main(
     open_port=open_serial,
     providers: dict | None = None,
     now=datetime.now,
+    open_terminal=Terminal,
+    highscore: Path = DEFAULT_HIGHSCORE,
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -431,7 +451,7 @@ def main(
         serial_port, width, height = load_config(args.config)
         settings = None
         if (
-            args.command == "run"
+            args.command in ("run", "snake")
             or (args.command == "sim" and not args.showcase)
             or getattr(args, "pattern", None) in celebrations.KINDS
         ):
@@ -444,13 +464,27 @@ def main(
     if args.command in ("sim", "send-test") and args.fps is None:
         kind = args.celebration if args.command == "sim" else args.pattern
         args.fps = celebrations.FPS if kind in celebrations.KINDS else DEFAULT_FPS
-    if args.command == "sim":
+    if args.command in ("sim", "snake"):
         largest = largest_scale(width, height)
         if args.scale > largest:
             parser.error(
                 f"--scale {args.scale} makes too large an image; "
                 f"the largest scale for this panel is {largest}"
             )
+    if args.command == "snake":
+        return snake_command(
+            args,
+            width,
+            height,
+            serial_port,
+            settings,
+            clock=clock,
+            list_ports=list_ports,
+            open_port=open_port,
+            open_terminal=open_terminal,
+            highscore=highscore,
+        )
+    if args.command == "sim":
         return sim_command(args, width, height, settings, clock, sleep, providers, now)
 
     def connect(brightness: int | None) -> Transport:
@@ -469,15 +503,20 @@ def main(
         rotation = build_rotation(
             settings, width, height, providers, lambda elapsed: now()
         )
-        return stream(
-            lambda frame, elapsed: pixels(rotation.render(elapsed)),
-            connect(settings["brightness"]),
-            settings["fps"],
-            math.inf,  # until Ctrl+C
-            clock,
-            sleep,
-            lambda: rotation.celebrating,
-        )
+        lent = ControlServer(settings["control_port"], _log)
+        try:
+            return stream(
+                lambda frame, elapsed: pixels(rotation.render(elapsed)),
+                connect(settings["brightness"]),
+                settings["fps"],
+                math.inf,  # until Ctrl+C
+                clock,
+                sleep,
+                lambda: rotation.celebrating,
+                lent,
+            )
+        finally:
+            lent.close()
     eagle = bool(settings) and settings["eagle"]
     if args.seconds is None:
         if args.pattern == "demo":

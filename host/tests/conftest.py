@@ -7,6 +7,7 @@ from types import ModuleType, SimpleNamespace
 
 import PIL
 import pytest
+from matrixd import __main__ as cli
 from matrixd import protocol
 from matrixd.__main__ import main
 from matrixd.transport import READ_TIMEOUT_S, WRITE_TIMEOUT_S
@@ -140,6 +141,15 @@ class FakeBoard:
 
     def times(self, wanted):
         return [when for when, type_, _ in self.packets if type_ == wanted]
+
+
+@pytest.fixture(autouse=True)
+def private_control_port(monkeypatch):
+    """Tests never take the control port of a real 'matrixd run'."""
+    server = cli.ControlServer
+    monkeypatch.setattr(
+        cli, "ControlServer", lambda port, log: server(0 if port == 7337 else port, log)
+    )
 
 
 @pytest.fixture

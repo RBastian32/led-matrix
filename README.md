@@ -58,4 +58,41 @@ From `led-matrix/host`:
   celebration does not pulse or flash between the `[quiet_hours]` `start` and
   `end` times; a preview always does.
 
+## Snake
+
+From `led-matrix/host`, in a terminal on a Mac (or Linux):
+
+- `uv run python -m matrixd snake`: plays Snake on the panel. The arrows steer
+  and the first one starts the snake. Space pauses, Enter starts a new game after
+  game over, and `q` or Ctrl+C quits. The edges are walls, and the snake gets
+  faster as it eats. It stands still while the board is not connected.
+- `uv run python -m matrixd snake --sim`: the same game in a simulator window,
+  without the board. The keys still go to the terminal, so keep it in front.
+  `--scale` (default 12) sets the window size.
+
+The board is the `[panel]` size of the config, one pixel per cell, and `--config`
+works as for `run`. The high score is saved in
+`~/.matrixd/snake_highscore.json` and shown at game over.
+
+If `matrixd run` is already running, `snake` asks it for the serial port over
+`127.0.0.1` at `control_port`, and `run` takes the panel back when the game
+ends, however it ends. Both must use the same `control_port`. Start `run`
+before the game, not during it, and play one game at a time.
+
+### Starting it with a keyboard shortcut
+
+`led-matrix/snake.command` opens a Terminal window with the game, with the
+default config. To bind it to a key:
+
+1. In the Shortcuts app, make a new shortcut and name it `Snake`.
+2. Add the action **Run Shell Script** with this line, using the full path of
+   your checkout:
+   `open "$HOME/projects/sandbox/led-matrix/snake.command"`
+3. Open the shortcut's details (the ⓘ button), choose **Add Keyboard Shortcut**
+   and press the keys you want.
+4. If Shortcuts refuses to run the script, turn on **Allow Running Scripts** in
+   Shortcuts → Settings → Advanced.
+
+You can also double-click `snake.command` in Finder.
+
 Run every check with `./led-matrix/check.sh` from the sandbox root.

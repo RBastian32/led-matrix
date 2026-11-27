@@ -94,8 +94,9 @@ def show_window(
     seconds: float | None,
     clock=time.monotonic,
     animating: Callable[[], bool] = lambda: False,
+    done: Callable[[], bool] = lambda: False,
 ) -> int:
-    """Shows the frames until the window closes or `seconds` pass.
+    """Shows the frames until the window closes, `seconds` pass or done().
 
     While animating() is true, the frame rate is the animation one.
     Returns 1 if a frame cannot be rendered or shown.
@@ -124,7 +125,7 @@ def show_window(
     def tick() -> None:
         nonlocal due, failure
         elapsed = clock() - start
-        if stop or (seconds is not None and elapsed >= seconds - 1e-6):
+        if stop or done() or (seconds is not None and elapsed >= seconds - 1e-6):
             root.destroy()
             return
         try:
