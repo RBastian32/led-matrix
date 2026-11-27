@@ -13,20 +13,6 @@ def test_help_lists_all_subcommands(capsys):
         assert name in out
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["run"],
-        ["run", "--config", "x.toml"],
-    ],
-)
-def test_subcommand_is_not_implemented_yet(argv, capsys):
-    assert main(argv) == 2
-    captured = capsys.readouterr()
-    assert "not implemented yet" in captured.err
-    assert captured.out == ""
-
-
 def test_sim_scale_defaults_to_12():
     args = build_parser().parse_args(["sim"])
     assert args.scale == 12

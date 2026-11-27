@@ -1,9 +1,11 @@
 """Fakes for the serial link, and the golden-image fixture."""
 
 import struct
+import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
+import PIL
 import pytest
 from matrixd import protocol
 from matrixd.__main__ import main
@@ -167,6 +169,86 @@ def run(board, clock):
 @pytest.fixture
 def make_port_info():
     return port_info
+
+
+class TclError(Exception):
+    pass
+
+
+class FakeTk:
+    """Runs the after() callbacks on the fake clock; closes after `frames`."""
+
+    def __init__(self, clock, frames):
+        self.clock = clock
+        self.frames = frames
+        self.shown = []
+        self.pending = []
+        self.on_close = None
+        self.destroyed = False
+
+    def title(self, text):
+        pass
+
+    def resizable(self, width, height):
+        pass
+
+    def protocol(self, name, func):
+        assert name == "WM_DELETE_WINDOW"
+        self.on_close = func
+
+    def after(self, ms, func):
+        self.pending.append((ms, func))
+
+    def mainloop(self):
+        while not self.destroyed:
+            ms, func = self.pending.pop(0)
+            self.clock.sleep(ms / 1000)
+            if self.frames is not None and len(self.shown) >= self.frames:
+                self.on_close()
+            else:
+                func()
+
+    def destroy(self):
+        assert not self.destroyed
+        self.destroyed = True
+
+
+class FakeLabel:
+    def __init__(self, root, **options):
+        self.root = root
+
+    def pack(self):
+        pass
+
+    def configure(self, image):
+        self.root.shown.append(image.image)
+
+
+class FakePhotoImage:
+    def __init__(self, image, master):
+        self.image = image
+
+
+@pytest.fixture
+def fake_tk(monkeypatch, clock):
+    """Installs a fake tkinter and ImageTk; set .frames to close the window."""
+    tk = ModuleType("tkinter")
+    tk.TclError = TclError
+    tk.frames = None
+    tk.roots = []
+
+    def make_root():
+        tk.roots.append(FakeTk(clock, tk.frames))
+        return tk.roots[-1]
+
+    tk.Tk = make_root
+    tk.Label = FakeLabel
+    image_tk = ModuleType("PIL.ImageTk")
+    image_tk.PhotoImage = FakePhotoImage
+    monkeypatch.setitem(sys.modules, "tkinter", tk)
+    monkeypatch.setitem(sys.modules, "PIL.ImageTk", image_tk)
+    monkeypatch.setattr(PIL, "ImageTk", image_tk, raising=False)
+    return tk
 
 
 GOLDEN_DIR = Path(__file__).resolve().parent / "golden"

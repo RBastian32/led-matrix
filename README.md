@@ -7,17 +7,34 @@ Python host daemon. `SPEC.md` is the full specification.
 - `host/`: the `matrixd` host daemon (Python)
 - `enclosure/`: the parametric OpenSCAD enclosure
 
+## Running it
+
+From `led-matrix/host`:
+
+- `uv run python -m matrixd run`: shows the screens on the panel until
+  Ctrl+C. It finds the board by USB, waits for it if it is not plugged in, and
+  reconnects after an unplug. `--config PATH` uses your own copy of
+  `config.example.toml`, which is the default.
+
+In the config, `[rotation] screens` sets the order and `[rotation.durations]`
+the seconds each screen stays up (`vitals_page` is per page). The screens built
+so far are `clock`, `vitals` and `local_ai`; other names are skipped, and
+`local_ai` is skipped while Ollama has no model loaded. `brightness` is sent on
+every connect (the firmware caps it at 40 %), and `fps` sets the frame rate.
+
 ## Seeing it without the board, and sending to it
 
 From `led-matrix/host`:
 
-- `uv run python -m matrixd sim`: a window with the showcase (every font,
-  widget and icon). `--scale` (default 12), `--fps` (default 10) and
-  `--seconds` (default: until you close it) change it. A `--scale` that makes
+- `uv run python -m matrixd sim`: a window with the same screen rotation.
+  `--showcase` shows every font, widget and icon instead. `--scale` (default
+  12), `--fps` (default 10), `--config` and `--seconds` (default: until you
+  close it) change it. A `--scale` that makes
   an image of more than about 89 million pixels (above 418 for a 32x16 panel)
   is a usage error.
 - `uv run python -m matrixd sim --out DIR`: writes the frames as numbered PNG
-  files instead (default: one full cycle). Each file is marked as written by
+  files instead (default: one full cycle). The rotation first waits about a
+  second for readings, so the first frames have data. Each file is marked as written by
   the simulator. Marked frames in `DIR` are replaced, and those left by an
   earlier run that the new one does not write are deleted. If a file with a
   frame name (`frame_00000.png`) has no mark, or is a symbolic or hard link,

@@ -5,6 +5,7 @@ import math
 import sys
 import time
 import tomllib
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from serial.tools import list_ports as serial_list_ports
@@ -12,8 +13,13 @@ from serial.tools import list_ports as serial_list_ports
 from matrixd import protocol
 from matrixd.animations import ANIMATIONS, Demo
 from matrixd.patterns import PATTERNS
+from matrixd.providers.gpu import GpuProvider
+from matrixd.providers.ollama import DEFAULT_BASE_URL, OllamaProvider
+from matrixd.providers.system import SystemProvider
 from matrixd.render.canvas import new_canvas, pixels
 from matrixd.render.scroll import message_marquee
+from matrixd.scheduler import DEFAULT_SCREENS, Rotation, build_entries
+from matrixd.screens.local_ai import DEFAULT_VRAM_TOTAL_GB
 from matrixd.showcase import Showcase
 from matrixd.sim import largest_scale, show_window, write_pngs
 from matrixd.transport import Transport, is_matrix, open_serial, usb_product
@@ -22,6 +28,10 @@ DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.example.toml"
 # send-test run time; demo and showcase run one full cycle instead
 DEFAULT_SECONDS = 10
 TEXT_COLOUR = (255, 255, 255)
+DEFAULT_FPS = 10
+# Before 'sim --out' renders: CPU % needs two reads a second apart, and a read
+# that was started needs a moment to finish.
+PRIME_SECONDS = (1.1, 0.2)
 
 
 def _positive_int(text: str) -> int:
@@ -50,9 +60,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     run = sub.add_parser("run", help="normal mode: drive the panel")
-    run.add_argument("--config", help="path to the config TOML")
 
     sim = sub.add_parser("sim", help="no hardware: render to a window or PNGs")
+    sim.add_argument(
+        "--showcase",
+        action="store_true",
+        help="show the fonts, widgets and icons instead of the screen rotation",
+    )
     sim.add_argument("--scale", type=_positive_int, default=12, help="pixel scale")
     sim.add_argument("--out", help="directory for a PNG sequence, instead of a window")
     sim.add_argument(
@@ -91,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     ports = sub.add_parser("list-ports", help="list serial ports")
-    for command in (sim, send_test, ports):
+    for command in (run, sim, send_test, ports):
         command.add_argument(
             "--config", default=DEFAULT_CONFIG, help="path to the config TOML"
         )
@@ -122,6 +136,69 @@ def load_config(path: str | Path) -> tuple[str, int, int]:
             f"bad config {path}: serial_port must be a string"
         )
     return serial_port, width, height
+
+
+def _positive_number(value) -> bool:
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
+def load_settings(path: str | Path) -> dict:
+    """What run and sim need besides load_config; ValueError if unusable.
+
+    load_config must have accepted the file first.
+    """
+    with open(path, "rb") as f:
+        config = tomllib.load(f)
+    try:
+        rotation = config.get("rotation", {})
+        ollama = config.get("ollama", {})
+        settings = {
+            "fps": config.get("fps", DEFAULT_FPS),
+            "brightness": config.get("brightness"),
+            "screens": rotation.get("screens", list(DEFAULT_SCREENS)),
+            "durations": rotation.get("durations", {}),
+            "vram_total_gb": ollama.get("vram_total_gb", DEFAULT_VRAM_TOTAL_GB),
+            "base_url": ollama.get("base_url", DEFAULT_BASE_URL),
+        }
+        screens, brightness = settings["screens"], settings["brightness"]
+        checks = {
+            "fps": type(settings["fps"]) is int and settings["fps"] > 0,
+            "brightness": brightness is None
+            or (type(brightness) is int and 0 <= brightness <= 100),
+            "[rotation] screens": isinstance(screens, list)
+            and all(isinstance(name, str) for name in screens),
+            "[rotation.durations]": all(
+                map(_positive_number, settings["durations"].values())
+            ),
+            "[ollama] vram_total_gb": _positive_number(settings["vram_total_gb"]),
+            "[ollama] base_url": isinstance(settings["base_url"], str),
+        }
+    except AttributeError as error:  # a table that is not a table
+        raise ValueError(f"bad config {path}: {error}") from error
+    for key, good in checks.items():
+        if not good:
+            raise ValueError(f"bad config {path}: bad {key}")
+    return settings
+
+
+def build_rotation(
+    settings: dict, width: int, height: int, providers: dict | None, now
+) -> Rotation:
+    """The rotation; providers None means the real ones."""
+    if providers is None:
+        providers = {
+            "system": SystemProvider(),
+            "gpu": GpuProvider(),
+            "ollama": OllamaProvider(settings["base_url"]),
+        }
+    entries = build_entries(
+        settings["screens"], settings["durations"], settings["vram_total_gb"], _log
+    )
+    return Rotation(entries, providers, width, height, now, _log)
+
+
+def _log(message: str) -> None:
+    print(message, file=sys.stderr)
 
 
 def list_ports_command(serial_port: str, list_ports) -> int:
@@ -163,14 +240,11 @@ def frame_source(
     return lambda frame, elapsed: animation.step()
 
 
-def send_test_command(
-    args: argparse.Namespace, link: Transport, width: int, height: int, clock, sleep
-) -> int:
-    """Streams the pattern for args.seconds, then prints the summary."""
-    render = frame_source(args.pattern, width, height, args.seed, args.text)
-    period = 1 / args.fps
+def stream(render, link: Transport, fps: int, seconds: float, clock, sleep) -> int:
+    """Streams render's frames for `seconds` or until Ctrl+C, then sums up."""
+    period = 1 / fps
     start = next_tick = clock()
-    end = next_tick + args.seconds
+    end = next_tick + seconds
     frame = sent = 0
     try:
         # The schedule, not the clock, ends the run: a coarse clock or float
@@ -197,12 +271,54 @@ def send_test_command(
     return 0
 
 
-def sim_command(args: argparse.Namespace, width: int, height: int, clock) -> int:
-    showcase = Showcase(width, height)
+def run_command(
+    settings: dict, link: Transport, rotation: Rotation, clock, sleep
+) -> int:
+    def render(frame, elapsed):
+        return pixels(rotation.render(elapsed))
+
+    return stream(render, link, settings["fps"], math.inf, clock, sleep)
+
+
+def sim_command(
+    args: argparse.Namespace,
+    width: int,
+    height: int,
+    clock,
+    sleep,
+    providers: dict | None,
+    now,
+) -> int:
+    if args.showcase:
+        showcase = Showcase(width, height)
+        render, cycle_seconds = showcase.draw, lambda: showcase.cycle_seconds
+    else:
+        try:
+            settings = load_settings(args.config)
+        except ValueError as error:
+            _log(f"matrixd: {error}")
+            return 2
+        start = None  # the local time of the first frame
+        rotation = build_rotation(
+            settings,
+            width,
+            height,
+            providers,
+            # A PNG export runs ahead of the clock, so its time is the frame's.
+            lambda elapsed: (
+                now() if start is None else start + timedelta(seconds=elapsed)
+            ),
+        )
+        render, cycle_seconds = rotation.render, rotation.cycle_seconds
+        if args.out is not None:
+            for wait in PRIME_SECONDS:
+                rotation.cycle_seconds()  # starts the reads that are due
+                sleep(wait)
+            start = now()
     if args.out is None:
-        return show_window(showcase.draw, args.scale, args.fps, args.seconds, clock)
-    seconds = args.seconds or showcase.cycle_seconds
-    return write_pngs(showcase.draw, args.out, args.scale, args.fps, seconds)
+        return show_window(render, args.scale, args.fps, args.seconds, clock)
+    seconds = args.seconds or cycle_seconds()
+    return write_pngs(render, args.out, args.scale, args.fps, seconds)
 
 
 def main(
@@ -212,14 +328,13 @@ def main(
     sleep=time.sleep,
     list_ports=serial_list_ports.comports,
     open_port=open_serial,
+    providers: dict | None = None,
+    now=datetime.now,
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if getattr(args, "pattern", None) == "text" and not args.text:
         parser.error("send-test text needs a message")
-    if args.command == "run":
-        print(f"matrixd {args.command}: not implemented yet", file=sys.stderr)
-        return 2
     try:
         serial_port, width, height = load_config(args.config)
     except ValueError as error:
@@ -234,7 +349,31 @@ def main(
                 f"--scale {args.scale} makes too large an image; "
                 f"the largest scale for this panel is {largest}"
             )
-        return sim_command(args, width, height, clock)
+        return sim_command(args, width, height, clock, sleep, providers, now)
+
+    def connect(brightness: int | None) -> Transport:
+        return Transport(
+            width,
+            height,
+            serial_port,
+            brightness,
+            clock=clock,
+            list_ports=list_ports,
+            open_port=open_port,
+            log=_log,
+        )
+
+    if args.command == "run":
+        try:
+            settings = load_settings(args.config)
+        except ValueError as error:
+            _log(f"matrixd: {error}")
+            return 2
+        rotation = build_rotation(
+            settings, width, height, providers, lambda elapsed: now()
+        )
+        link = connect(settings["brightness"])
+        return run_command(settings, link, rotation, clock, sleep)
     if args.seconds is None:
         if args.pattern == "demo":
             args.seconds = Demo.CYCLE_SECONDS
@@ -242,17 +381,9 @@ def main(
             args.seconds = Showcase(width, height).cycle_seconds
         else:
             args.seconds = DEFAULT_SECONDS
-    link = Transport(
-        width,
-        height,
-        serial_port,
-        args.brightness,
-        clock=clock,
-        list_ports=list_ports,
-        open_port=open_port,
-        log=lambda message: print(message, file=sys.stderr),
-    )
-    return send_test_command(args, link, width, height, clock, sleep)
+    render = frame_source(args.pattern, width, height, args.seed, args.text)
+    link = connect(args.brightness)
+    return stream(render, link, args.fps, args.seconds, clock, sleep)
 
 
 if __name__ == "__main__":

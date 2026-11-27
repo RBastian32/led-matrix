@@ -6,7 +6,7 @@ CONFIG = Path(__file__).resolve().parent.parent / "config.example.toml"
 EXPECTED = {
     "serial_port": "auto",
     "fps": 10,
-    "brightness": 40,
+    "brightness": 100,
     "control_port": 7337,
     "panel": {"width": 32, "height": 16},
     "favorites": {"nfl_team": "OWNER_FILL_ME"},
@@ -24,7 +24,8 @@ EXPECTED = {
             "countdowns",
             "nfl_next",
             "agent_loop",
-        ]
+        ],
+        "durations": {"clock": 10, "vitals_page": 5, "local_ai": 8},
     },
 }
 

@@ -1,6 +1,6 @@
 serial_port = "auto"
 fps = 10
-brightness = 40
+brightness = 100             # percent; the firmware still caps it at 40 %
 control_port = 7337
 
 [panel]                      # must match the firmware's PANEL_W and PANEL_H
@@ -33,3 +33,8 @@ at = "2026-12-10T08:00:00-06:00"
 
 [rotation]
 screens = ["clock", "vitals", "local_ai", "weather", "countdowns", "nfl_next", "agent_loop"]
+
+[rotation.durations]         # seconds
+clock = 10
+vitals_page = 5              # vitals has two pages with a GPU, else one
+local_ai = 8
