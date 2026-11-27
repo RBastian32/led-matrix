@@ -99,10 +99,11 @@ def game_day_color(ctx: Context, team: str, override):
         kickoff = _local_kickoff(game, ctx)
         return kickoff is not None and kickoff.date() == ctx.now.date()
 
-    if not (team and any(map(today, games))):
+    todays = [game for game in games if today(game)]
+    if not (team and todays):
         return None
-    games.sort(key=today, reverse=True)  # today's colour before another week's
-    return favorite_color(team, override, *games)
+    # Today's colour before another week's.
+    return favorite_color(team, override, *todays, *games)
 
 
 def _record(value):
