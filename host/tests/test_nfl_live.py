@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +7,7 @@ from matrixd.celebrations import Celebration, ScoreWatch, frame_rate
 from matrixd.render.fonts import TINY
 from matrixd.render.text import text, text_width
 from matrixd.scheduler import Rotation, build_entries
-from matrixd.screens.base import Context
+from matrixd.screens.base import WHITE, Context
 from matrixd.screens.nfl_live import NflLive, NflSlate
 from matrixd.screens.nfl_next import team_color
 
@@ -101,20 +101,93 @@ def test_live_scores_fit_with_possession_dot(away, home):
     )
 
 
-def test_slate_scroll_renders_complete_rows():
-    game = GAME | {
-        "away": {"abbr": "JAX", "score": 38},
-        "period": 6,
-        "clock": "10:00",
-    }
+@pytest.mark.parametrize(
+    ("changes", "home", "home_score", "status", "status_y"),
+    [
+        ({"period": 4, "clock": "15:00"}, "DAL", 888, "Q4", 1),
+        ({"detail": "Halftime"}, "DAL", 888, "HT", 1),
+        ({"detail": "Halftime"}, "SF", 8, "HALF", 9),
+        ({"state": "post"}, "DAL", 888, "F", 1),
+        ({"period": 5}, "DAL", 888, "OT", 1),
+        ({"period": 6}, "DAL", 888, "OT", 1),
+        ({"period": 6}, "SF", 88, "2OT", 9),
+        ({"state": "pre"}, "DAL", 888, "12:59", 1),
+    ],
+)
+def test_slate_game_fits_at_full_width(changes, home, home_score, status, status_y):
+    away_color = (180, 70, 20)
+    kickoff = NOW.replace(hour=17, minute=59)
+    game = (
+        GAME
+        | {
+            "kickoff": kickoff,
+            "away": {"abbr": "JAX", "score": 999, "color": away_color},
+            "home": {"abbr": home, "score": home_score, "color": (20, 40, 180)},
+        }
+        | changes
+    )
+    local = NOW.astimezone(timezone(timedelta(hours=-5)))
+    ctx = Context(32, 16, local, nfl_scoreboard={"games": [game]})
+    items = [(0, 1, "JAX", away_color), (0, 9, home, GREEN)]
+    if game["state"] != "pre":
+        items += [
+            (13, 1, "999", away_color),
+            (13, 9, str(home_score), GREEN),
+        ]
+    items.append((32 - text_width(status, TINY), status_y, status, WHITE))
+    _assert_slate_frame(ctx, NflSlate(home, GREEN), items)
+
+
+def _assert_slate_frame(ctx, screen, items):
+    expected = ctx.canvas()
+    for y in (1, 9):
+        end = -1
+        for x, _, label, color in sorted(item for item in items if item[1] == y):
+            assert x > end  # at least one empty column between fields
+            end = x + text_width(label, TINY)
+            assert end <= ctx.width
+            text(expected, x, y, label, TINY, color)
+    assert screen.render(ctx).tobytes() == expected.tobytes()
+
+
+def test_slate_aligns_scores_for_abbreviations_of_different_widths():
+    kc, buf = {"abbr": "KC", "score": 21}, {"abbr": "BUF", "score": 17}
+    game = GAME | {"away": kc, "home": buf, "period": 4}
     ctx = Context(32, 16, NOW, nfl_scoreboard={"games": [game]})
-    row = "JAX 38-17 DAL 2OT 10:00"
+    _assert_slate_frame(
+        ctx,
+        NflSlate("KC", GREEN),
+        [
+            (0, 1, "KC", GREEN),
+            (13, 1, "21", GREEN),
+            (25, 1, "Q4", WHITE),
+            (0, 9, "BUF", team_color(buf)),
+            (13, 9, "17", team_color(buf)),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("game", "items"),
+    [
+        ({"away": {"score": 0}}, [(0, 1, "0", WHITE)]),
+        (
+            {"state": "in", "away": {"abbr": "KC"}, "home": None, "period": None},
+            [(0, 1, "KC", team_color({"abbr": "KC"}))],
+        ),
+        ({"state": "post"}, [(29, 1, "F", WHITE)]),
+        ({"detail": "Halftime"}, [(17, 1, "HALF", WHITE)]),
+        (
+            {"state": "pre", "home": {"abbr": "DAL", "score": 0}},
+            [(0, 9, "DAL", team_color({"abbr": "DAL"}))],
+        ),
+    ],
+)
+def test_slate_omits_missing_fields(game, items):
+    ctx = Context(32, 16, NOW, nfl_scoreboard={"games": [game]})
     screen = NflSlate()
-    for step in range(len(row) - 8 + 1):
-        expected = ctx.canvas()
-        text(expected, 0, 1, row[step : step + 8], TINY, (255, 255, 255))
-        actual = screen.render(replace(ctx, elapsed=step * 0.5))
-        assert actual.tobytes() == expected.tobytes()
+    assert screen.is_relevant(ctx)
+    _assert_slate_frame(ctx, screen, items)
 
 
 def test_pulse_and_configurable_page_duration():
@@ -131,7 +204,7 @@ def test_pulse_and_configurable_page_duration():
     )
 
 
-def test_slate_window_and_scroll(golden):
+def test_slate_window_and_page_order(golden):
     games = [
         GAME | {"kickoff": NOW - timedelta(hours=36), "state": "post"},
         GAME | {"kickoff": NOW + timedelta(hours=36), "state": "pre"},
@@ -142,12 +215,25 @@ def test_slate_window_and_scroll(golden):
     screen = NflSlate()
     ctx = Context(32, 16, NOW, nfl_scoreboard={"games": games})
     assert screen.is_relevant(ctx)
+    assert screen.seconds(ctx) == 15
     golden(screen.render(ctx), "nfl_slate_top")
+    assert (
+        screen.render(replace(ctx, elapsed=4.9)).tobytes()
+        == screen.render(ctx).tobytes()
+    )
+    live = replace(ctx, nfl_scoreboard={"games": [GAME]})
+    assert (
+        screen.render(replace(ctx, elapsed=5)).tobytes()
+        == screen.render(live).tobytes()
+    )
     golden(
-        screen.render(replace(ctx, elapsed=screen.seconds(ctx) - 0.1)),
+        screen.render(replace(ctx, elapsed=10)),
         "nfl_slate_bottom",
     )
+    assert screen.render(replace(ctx, elapsed=15)).getbbox() is None
     assert not screen.is_relevant(replace(ctx, nfl_scoreboard={"games": games[-2:]}))
+    assert not screen.is_relevant(replace(ctx, nfl_scoreboard={"games": [{}]}))
+    assert not screen.is_relevant(replace(ctx, nfl_scoreboard_stale=True))
 
 
 def test_rotation_starts_and_ends_live_mode_and_expires_final():
@@ -606,23 +692,3 @@ def test_the_final_of_another_matchup_is_not_taken():
     frame = rotation.render(11)
     expected = NflLive("PHI").render_game(Context(32, 16, NOW), final)
     assert frame.tobytes() == expected.tobytes()
-
-
-def test_slate_shows_halftime():
-    game = GAME | {"period": 2, "clock": "0:00", "detail": "Halftime"}
-    ctx = Context(32, 16, NOW, nfl_scoreboard={"games": [game]})
-    [(row, _)] = NflSlate()._rows(ctx)
-    assert row == "PHI 21-17 DAL HALF"
-
-
-def test_slate_draws_the_favorite_in_its_colour():
-    ctx = Context(32, 16, NOW, nfl_scoreboard={"games": [GAME]})
-    screen = NflSlate("DAL", GREEN)
-    row = "PHI 21-17 DAL Q3 7:42"
-    for step in (0, 5, 11):
-        expected = ctx.canvas()
-        for column, char in enumerate(row[step : step + 8]):
-            colour = GREEN if 10 <= step + column < 13 else (255, 255, 255)
-            text(expected, column * 4, 1, char, TINY, colour)
-        actual = screen.render(replace(ctx, elapsed=step * 0.5))
-        assert actual.tobytes() == expected.tobytes()

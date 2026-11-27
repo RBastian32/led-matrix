@@ -279,7 +279,7 @@ ESPN fields used (all optional; guard each one):
 2. **`vitals`**: four rows (CPU, GPU, RAM, GPU°C), each `LABEL [bar] value` in tiny font. Bars use a green→yellow→red ramp. Alt page (every other cycle): 60-second CPU and GPU sparklines.
 3. **`local_ai`**: brain icon + model name (marquee if long), VRAM bar, GPU util %. A "thinking" shimmer animation runs while GPU util >50 % and a model is loaded. Stretch goal: tokens/sec, if a later provider can measure it.
 4. **`nfl_live`**: `AWY 21` / `HOM 17` in team colors (left), quarter + game clock (right top), `3rd & 7` (right bottom), a possession dot next to the team with the ball, and the whole frame border pulses red in the red zone. If several games are live: favorite team first, then rotate through the rest at 6 s each.
-5. **`nfl_slate`**: today's/this week's games as a vertical scroll, one game per 8 px row: `KC 27-20 BUF F`, `DAL @ PHI 3:25`. Hidden when there are no games within ±36 h.
+5. **`nfl_slate`**: one game per page, with the away team above the home team in their team colours. The right side shows the quarter, overtime, halftime or final status, or the local kickoff time before the game. Dated games are limited to ±36 h.
 6. **`nfl_next`**: favorite team's next game: opponent abbreviation in their color, `in 2d 4h` countdown, kickoff local time, both records.
 7. **`weather`**: condition icon, current temperature large, high/low small, and a 12-hour precipitation-chance mini bar chart along the bottom 8 rows.
 8. **`countdowns`**: up to 3 entries, `LABEL  4d 6h`. An entry turns orange when <48 h away and red when <12 h. Good for exams and deadlines.

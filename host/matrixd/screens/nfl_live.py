@@ -11,8 +11,7 @@ from matrixd.screens.base import WHITE, Context, Screen
 from matrixd.screens.nfl_next import team_color
 
 PAGE_SECONDS = 5
-_SLATE_STEP_SECONDS = 0.5
-_SLATE_PAUSE_STEPS = 3
+_SLATE_Y = (1, 9)
 
 
 def _draw_line(canvas, label, y, color=WHITE, *, left=1, right=1, font=TINY):
@@ -21,13 +20,20 @@ def _draw_line(canvas, label, y, color=WHITE, *, left=1, right=1, font=TINY):
         text(canvas, left + width // 2, y, label, font, color, "center")
 
 
+def _period_label(game):
+    period = game.get("period") or 0
+    if period > 5:
+        return f"{period - 4}OT"
+    if period == 5:
+        return "OT"
+    return f"Q{period}" if period > 0 else ""
+
+
 def _clock(game):
     clock = game.get("clock") or ""
     if not re.fullmatch(r"\d{1,2}:\d{2}", clock):
         clock = ""
-    period = game.get("period") or 0
-    label = "OT" if period == 5 else f"{period - 4}OT" if period > 5 else f"Q{period}"
-    return " ".join(part for part in (label if period > 0 else "", clock) if part)
+    return " ".join(part for part in (_period_label(game), clock) if part)
 
 
 def _draw_clock(canvas, label, y, inset):
@@ -206,82 +212,90 @@ class NflSlate(Screen):
         self.team = team
         self.color = color
 
-    def _rows(self, ctx: Context):
-        """(row, [(first column, end column, colour)] of the favorite) per game."""
+    def _pages(self, ctx: Context):
         if ctx.nfl_scoreboard_stale:
-            return []
-        now = ctx.now.timestamp()
-        nearby = [
-            game
-            for game in ctx.nfl_scoreboard.get("games", [])
-            if game.get("kickoff")
-            and abs(game["kickoff"].timestamp() - now) <= 36 * 3600
-            and game.get("state") in ("pre", "in", "post")
-            and all((game.get(side) or {}).get("abbr") for side in ("away", "home"))
-        ]
-        rows = []
-        for game in sorted(nearby, key=lambda game: game["kickoff"]):
-            away, home = game["away"], game["home"]
-            if game["state"] == "pre":
-                local = game["kickoff"].astimezone(ctx.now.tzinfo)
-                before = f"{away['abbr']} @ "
-                after = f" {local.hour % 12 or 12}:{local.minute:02}"
-            else:
-                if game["state"] == "post":
-                    status = "F"
-                elif _is_halftime(game):
-                    status = "HALF"
-                else:
-                    status = _clock(game)
-                before = f"{away['abbr']} {_score(away)}-{_score(home)} "
-                after = f" {status}".rstrip()
-            row = f"{before}{home['abbr']}{after}"
-            marked = [
-                (
-                    start,
-                    start + len(side["abbr"]),
-                    team_color(side, self.team, self.color),
-                )
-                for side, start in ((away, 0), (home, len(before)))
-                if side["abbr"] == self.team
-            ]
-            rows.append((row, marked))
-        return rows
-
-    def _pages(self, ctx):
-        rows = self._rows(ctx)
-        capacity = (ctx.width + 1) // (TINY.width + 1)
-        if not capacity:
             return
-        for i in range(max(1, len(rows) - 1) if rows else 0):
-            pair = rows[i : i + 2]
-            steps = max(0, max(len(row) for row, _ in pair) - capacity)
-            yield pair, capacity, steps
+        now = ctx.now.timestamp()
+        nearby = []
+        for game in ctx.nfl_scoreboard.get("games", []):
+            kickoff = game.get("kickoff")
+            when = kickoff.timestamp() if kickoff is not None else math.inf
+            if kickoff is None or abs(when - now) <= 36 * 3600:
+                nearby.append((when, game))
+        for _, game in sorted(nearby, key=lambda entry: entry[0]):
+            if page := self._page(ctx, game):
+                yield page
+
+    def _page(self, ctx: Context, game: dict):
+        rows = []
+        for side, y in zip(SIDES, _SLATE_Y, strict=True):
+            if y + TINY.height > ctx.height:
+                continue
+            team = game.get(side) or {}
+            abbr = team.get("abbr") or ""
+            if text_width(abbr, TINY) > ctx.width:
+                abbr = ""
+            rows.append((y, team, abbr))
+
+        items = []
+        row_ends = {}
+        score_column = (
+            max((text_width(abbr, TINY) for _, _, abbr in rows), default=0) + 2
+        )
+        for y, team, abbr in rows:
+            color = team_color(team, self.team, self.color)
+            end = text_width(abbr, TINY)
+            if abbr:
+                items.append((0, y, abbr, color))
+            score = team.get("score")
+            if game.get("state") != "pre" and score is not None:
+                label = str(score)
+                width = text_width(label, TINY)
+                room = ctx.width - width
+                # Move a wide score left if needed, keeping the team gap.
+                x = min(score_column, room) if abbr else 0
+                if (end + 2 if abbr else 0) <= x <= room:
+                    items.append((x, y, label, color))
+                    end = x + width
+            row_ends[y] = end
+
+        for status in _slate_statuses(ctx, game):
+            x = ctx.width - text_width(status, TINY)
+            for y, end in row_ends.items():
+                if x >= end + bool(end):
+                    return [*items, (x, y, status, WHITE)]
+        return items
 
     def is_relevant(self, ctx: Context) -> bool:
         return next(self._pages(ctx), None) is not None
 
     def seconds(self, ctx: Context) -> float:
-        return sum(
-            (steps + _SLATE_PAUSE_STEPS) * _SLATE_STEP_SECONDS
-            for _, _, steps in self._pages(ctx)
-        )
+        return sum(PAGE_SECONDS for _ in self._pages(ctx))
 
     def render(self, ctx: Context) -> Image.Image:
         canvas = ctx.canvas()
-        step = int((ctx.elapsed + 1e-6) / _SLATE_STEP_SECONDS)
-        for rows, capacity, steps in self._pages(ctx):
-            if step < steps + _SLATE_PAUSE_STEPS:
-                for (row, marked), y in zip(rows, (1, 9)):
-                    if y + TINY.height <= ctx.height:
-                        offset = min(step, max(0, len(row) - capacity))
-                        end = offset + capacity
-                        text(canvas, 0, y, row[offset:end], TINY, WHITE)
-                        for first, stop, color in marked:
-                            first, stop = max(first, offset), min(stop, end)
-                            if first < stop:
-                                x = (first - offset) * (TINY.width + 1)
-                                text(canvas, x, y, row[first:stop], TINY, color)
+        selected = int((ctx.elapsed + 1e-6) / PAGE_SECONDS)
+        for index, page in enumerate(self._pages(ctx)):
+            if index == selected:
+                for x, y, label, color in page:
+                    text(canvas, x, y, label, TINY, color)
                 break
-            step -= steps + _SLATE_PAUSE_STEPS
         return canvas
+
+
+def _slate_statuses(ctx: Context, game: dict) -> tuple[str, ...]:
+    state = game.get("state")
+    if state == "pre":
+        kickoff = game.get("kickoff")
+        if kickoff is None:
+            return ()
+        local = kickoff.astimezone(ctx.now.tzinfo)
+        return (f"{local.hour % 12 or 12}:{local.minute:02}",)
+    if state == "post":
+        return ("F",)
+    if _is_halftime(game):
+        return ("HALF", "HT")
+    period = _period_label(game)
+    if period.endswith("OT") and period != "OT":
+        return (period, "OT")
+    return (period,) if period else ()
