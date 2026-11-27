@@ -43,6 +43,8 @@ DEFAULT_CONFIG = _HOST_DIR / "config.example.toml"
 def default_config() -> Path:
     """host/config.toml when it exists, else config.example.toml."""
     return LOCAL_CONFIG if LOCAL_CONFIG.exists() else DEFAULT_CONFIG
+
+
 # send-test run time; demo and showcase run one full cycle instead
 DEFAULT_SECONDS = 10
 TEXT_COLOUR = (255, 255, 255)
@@ -209,7 +211,11 @@ def _quiet_hours(table) -> tuple[day_time, day_time] | None:
 
 
 def _coordinate(value, limit: float) -> bool:
-    return type(value) in (int, float) and math.isfinite(value) and -limit <= value <= limit
+    return (
+        type(value) in (int, float)
+        and math.isfinite(value)
+        and -limit <= value <= limit
+    )
 
 
 def load_settings(path: str | Path) -> dict:
@@ -227,7 +233,8 @@ def load_settings(path: str | Path) -> dict:
         favorites = config.get("favorites", {})
         location = config.get("location", {})
         if not isinstance(location, dict):
-            raise ValueError(f"bad config {path}: bad [location]")
+            # ValueError like every other unusable config.
+            raise ValueError(f"bad config {path}: bad [location]")  # noqa: TRY004
         settings = {
             "fps": config.get("fps", DEFAULT_FPS),
             "brightness": config.get("brightness"),

@@ -5,6 +5,8 @@ Clouds, rain and snow come from fresh Open-Meteo weather; stale or unavailable
 weather falls back to the clear time-based sky.
 """
 
+import functools
+import itertools
 import math
 import random
 from dataclasses import dataclass
@@ -30,7 +32,7 @@ _SKY_STOPS: tuple[tuple[float, Color, Color, Color], ...] = (
     (18.0, (22, 92, 225), (62, 152, 245), (135, 205, 255)),
 )
 
-# (width, row_offsets_from_top, speed_px_per_s, base_x_frac, y_frac)
+# (width, speed_px_per_s, base_x_frac, y_frac)
 _CLOUD_SPECS: tuple[tuple[int, float, float, float], ...] = (
     (7, 0.9, 0.12, 0.12),
     (6, 0.65, 0.56, 0.28),
@@ -93,7 +95,9 @@ def _horizontal(
     )
 
 
-def _sun_ecliptic_and_lst(when: datetime, lon: float) -> tuple[float, float, float, float]:
+def _sun_ecliptic_and_lst(
+    when: datetime, lon: float
+) -> tuple[float, float, float, float]:
     n = _days_since_j2000(when)
     mean_lon = (280.460 + 0.9856474 * n) % 360.0
     mean_anom = math.radians((357.528 + 0.9856003 * n) % 360.0)
@@ -165,7 +169,7 @@ def _add_color(base: Color, add: Color, strength: float) -> Color:
 def _sky_palette(sun_alt: float) -> tuple[Color, Color, Color]:
     if sun_alt <= _SKY_STOPS[0][0]:
         return _SKY_STOPS[0][1:]
-    for low, high in zip(_SKY_STOPS, _SKY_STOPS[1:], strict=False):
+    for low, high in itertools.pairwise(_SKY_STOPS):
         if sun_alt <= high[0]:
             t = (sun_alt - low[0]) / (high[0] - low[0])
             return (
@@ -222,7 +226,10 @@ def _weather_state(weather: dict) -> tuple[float, str | None]:
     return cloud_frac, precip
 
 
-def _star_field(width: int, sky_rows: int) -> list[tuple[int, int, float, float, Color]]:
+@functools.lru_cache(maxsize=8)
+def _star_field(
+    width: int, sky_rows: int
+) -> tuple[tuple[int, int, float, float, Color], ...]:
     rng = random.Random(42)
     count = max(3, min(20, (width * sky_rows) // 22))
     tints: tuple[Color, ...] = (
@@ -250,7 +257,7 @@ def _star_field(width: int, sky_rows: int) -> list[tuple[int, int, float, float,
                 rng.choice(tints),
             )
         )
-    return stars
+    return tuple(stars)
 
 
 def _paint(grid: list[list[Color]], x: int, y: int, color: Color) -> None:
@@ -345,9 +352,7 @@ def _draw_moon(
             dist = math.hypot(dx, dy)
             if moon.illumination >= 0.72:
                 alpha = vis if dist <= 1.0 else vis * 0.25
-                _blend(
-                    grid, px, py, moon_color if dist <= 1.0 else halo_color, alpha
-                )
+                _blend(grid, px, py, moon_color if dist <= 1.0 else halo_color, alpha)
             elif moon.illumination >= 0.35:
                 if dx == 0 or dx == lit_side:
                     alpha = vis if dist <= 1.0 else vis * 0.35
@@ -417,7 +422,7 @@ def _draw_clouds(
     for puff_w, speed, x_frac, y_frac in _CLOUD_SPECS[:count]:
         cw = min(puff_w, max(3, width // 3))
         span = width + cw
-        left = int(math.floor((x_frac * span + elapsed * speed) % span)) - cw
+        left = math.floor((x_frac * span + elapsed * speed) % span) - cw
         top_y = max(0, min(horizon_y - 2, round(y_frac * horizon_y)))
         for dx in range(cw):
             px = left + dx
@@ -533,6 +538,38 @@ class Sky(Screen):
         return canvas
 
 
+_PREVIEW_PRESETS: dict[str, tuple[datetime, dict]] = {
+    "sunrise": (
+        datetime(2026, 3, 20, 6, 12, tzinfo=UTC),
+        {"condition": "clear", "cloud_cover": 0.0},
+    ),
+    "day": (
+        datetime(2026, 3, 20, 12, 7, tzinfo=UTC),
+        {"condition": "clear", "cloud_cover": 0.0},
+    ),
+    "sunset": (
+        datetime(2026, 3, 20, 18, 2, tzinfo=UTC),
+        {"condition": "clear", "cloud_cover": 0.0},
+    ),
+    "night": (
+        datetime(2026, 4, 2, 0, 0, tzinfo=UTC),
+        {"condition": "clear", "cloud_cover": 0.0},
+    ),
+    "cloud": (
+        datetime(2026, 3, 20, 12, 7, tzinfo=UTC),
+        {"condition": "cloud", "cloud_cover": 85.0},
+    ),
+    "rain": (
+        datetime(2026, 3, 20, 12, 7, tzinfo=UTC),
+        {"condition": "rain", "cloud_cover": 95.0, "rain": 3.5},
+    ),
+    "snow": (
+        datetime(2026, 3, 20, 12, 7, tzinfo=UTC),
+        {"condition": "snow", "cloud_cover": 90.0, "snowfall": 1.5},
+    ),
+}
+
+
 class SkyPreview:
     """Offline preview of the sky scenes for `matrixd sim --sky`."""
 
@@ -540,36 +577,6 @@ class SkyPreview:
     SINGLE_SECONDS = 5.0
     _LAT = 45.0
     _LON = 0.0
-    _PRESETS: dict[str, tuple[datetime, dict]] = {
-        "sunrise": (
-            datetime(2026, 3, 20, 6, 12, tzinfo=UTC),
-            {"condition": "clear", "cloud_cover": 0.0},
-        ),
-        "day": (
-            datetime(2026, 3, 20, 12, 7, tzinfo=UTC),
-            {"condition": "clear", "cloud_cover": 0.0},
-        ),
-        "sunset": (
-            datetime(2026, 3, 20, 18, 2, tzinfo=UTC),
-            {"condition": "clear", "cloud_cover": 0.0},
-        ),
-        "night": (
-            datetime(2026, 4, 2, 0, 0, tzinfo=UTC),
-            {"condition": "clear", "cloud_cover": 0.0},
-        ),
-        "cloud": (
-            datetime(2026, 3, 20, 12, 7, tzinfo=UTC),
-            {"condition": "cloud", "cloud_cover": 85.0},
-        ),
-        "rain": (
-            datetime(2026, 3, 20, 12, 7, tzinfo=UTC),
-            {"condition": "rain", "cloud_cover": 95.0, "rain": 3.5},
-        ),
-        "snow": (
-            datetime(2026, 3, 20, 12, 7, tzinfo=UTC),
-            {"condition": "snow", "cloud_cover": 90.0, "snowfall": 1.5},
-        ),
-    }
 
     def __init__(self, width: int, height: int, scene: str = "cycle"):
         self.width = width
@@ -584,13 +591,14 @@ class SkyPreview:
 
     def draw(self, elapsed: float) -> Image.Image:
         if self.scene == "cycle":
-            index = int((elapsed + 1e-6) // self.SCENE_SECONDS) % len(SKY_SCENES)
+            shifted = elapsed + 1e-6
+            index = int(shifted // self.SCENE_SECONDS) % len(SKY_SCENES)
             name = SKY_SCENES[index]
-            local_elapsed = elapsed % self.SCENE_SECONDS
+            local_elapsed = shifted % self.SCENE_SECONDS
         else:
             name = self.scene
             local_elapsed = elapsed
-        when, weather = self._PRESETS[name]
+        when, weather = _PREVIEW_PRESETS[name]
         ctx = Context(
             self.width,
             self.height,

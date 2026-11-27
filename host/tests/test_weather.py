@@ -40,7 +40,9 @@ class FakeHttp:
         if self.error:
             raise self.error
         body = (
-            self.data if isinstance(self.data, bytes) else json.dumps(self.data).encode()
+            self.data
+            if isinstance(self.data, bytes)
+            else json.dumps(self.data).encode()
         )
         return io.BytesIO(body)
 

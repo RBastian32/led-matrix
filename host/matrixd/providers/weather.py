@@ -72,9 +72,7 @@ def wmo_condition(code: int | None) -> str | None:
     return None
 
 
-def _float(
-    value, low: float | None = None, high: float | None = None
-) -> float | None:
+def _float(value, low: float | None = None, high: float | None = None) -> float | None:
     if type(value) not in (int, float) or not math.isfinite(value):
         return None
     number = float(value)
@@ -113,7 +111,11 @@ def _precip_prob_12h(hourly, current_time) -> list[int | None]:
         return []
     start = 0
     times = hourly.get("time")
-    if isinstance(current_time, str) and len(current_time) >= 13 and isinstance(times, list):
+    if (
+        isinstance(current_time, str)
+        and len(current_time) >= 13
+        and isinstance(times, list)
+    ):
         hour_key = f"{current_time[:13]}:00"
         for idx, stamp in enumerate(times):
             if isinstance(stamp, str) and stamp >= hour_key:

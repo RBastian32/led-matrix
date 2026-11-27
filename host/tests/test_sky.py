@@ -231,13 +231,24 @@ def test_stale_or_unavailable_weather_shows_clear_time_based_sky(weather):
     assert missing.tobytes() == clear.tobytes()
 
 
-def test_small_panel_does_not_crash():
-    for now in (SUNRISE, DAY, SUNSET, NIGHT_MOON):
+def test_small_panel_and_naive_datetime_and_moon_phases_render_cleanly():
+    for now in (
+        SUNRISE,
+        DAY,
+        SUNSET,
+        NIGHT_MOON,
+        datetime(2026, 3, 25, 20, 0, tzinfo=UTC),  # waxing crescent / quarter
+        datetime(2026, 3, 20, 12, 0),  # naive local datetime
+    ):
         for weather in (CLEAR, CLOUDY, RAINY, SNOWY):
             frame = Sky(LAT, LON).render(
                 ctx(now=now, weather=weather, width=8, height=4)
             )
             assert frame.size == (8, 4)
+    # Waxing quarter moon renders cleanly at full 32x16 size too.
+    assert Sky(LAT, LON).render(
+        ctx(now=datetime(2026, 3, 25, 20, 0, tzinfo=UTC), weather=CLEAR)
+    ).size == (32, 16)
 
 
 # -- rotation and config integration -----------------------------------------
@@ -264,8 +275,8 @@ def test_sky_is_in_default_rotation():
 def test_rotation_skips_sky_when_location_is_unset(tmp_path):
     cfg = tmp_path / "c.toml"
     cfg.write_text(
-        '[panel]\nwidth = 32\nheight = 16\n'
-        '[location]\nlat = 0.0\nlon = 0.0\n'
+        "[panel]\nwidth = 32\nheight = 16\n"
+        "[location]\nlat = 0.0\nlon = 0.0\n"
         '[rotation]\nscreens = ["sky", "clock"]\n'
     )
     settings = load_settings(cfg)
@@ -275,13 +286,15 @@ def test_rotation_skips_sky_when_location_is_unset(tmp_path):
     )
     assert "weather" not in rotation.providers
     frame = rotation.render(0.0)
-    assert frame.tobytes() != Sky(LAT, LON).render(ctx(now=DAY, weather=RAINY)).tobytes()
+    assert (
+        frame.tobytes() != Sky(LAT, LON).render(ctx(now=DAY, weather=RAINY)).tobytes()
+    )
 
 
 def test_rotation_renders_sky_when_location_is_set_and_handles_stale_weather(tmp_path):
     cfg = tmp_path / "c.toml"
     cfg.write_text(
-        '[panel]\nwidth = 32\nheight = 16\n'
+        "[panel]\nwidth = 32\nheight = 16\n"
         f'[location]\nlat = {LAT}\nlon = {LON}\nunits = "imperial"\n'
         '[rotation]\nscreens = ["sky"]\n'
     )
@@ -312,7 +325,7 @@ def test_rotation_renders_sky_when_location_is_set_and_handles_stale_weather(tmp
 def test_build_rotation_creates_weather_provider_from_config(tmp_path):
     cfg = tmp_path / "c.toml"
     cfg.write_text(
-        '[panel]\nwidth = 32\nheight = 16\n'
+        "[panel]\nwidth = 32\nheight = 16\n"
         f'[location]\nlat = {LAT}\nlon = {LON}\nunits = "metric"\n'
         '[rotation]\nscreens = ["sky"]\n'
     )
@@ -342,9 +355,7 @@ def test_bad_location_config_is_rejected(tmp_path, location):
 # -- sim --sky preview -------------------------------------------------------
 
 
-def test_sim_sky_cycle_preview_writes_all_scenes_without_providers(
-    tmp_path, clock, monkeypatch
-):
+def test_sim_sky_cycle_preview_writes_all_scenes_without_providers(tmp_path, clock):
     out = tmp_path / "frames"
     providers = {"weather": FakeProvider(RAINY)}
     assert (
@@ -419,7 +430,19 @@ def test_default_config_prefers_local_config_toml_and_falls_back(tmp_path, monke
 
     out = tmp_path / "local_frames"
     assert (
-        main(["sim", "--sky", "day", "--out", str(out), "--scale", "1", "--seconds", "0.1"])
+        main(
+            [
+                "sim",
+                "--sky",
+                "day",
+                "--out",
+                str(out),
+                "--scale",
+                "1",
+                "--seconds",
+                "0.1",
+            ]
+        )
         == 0
     )
     [path] = out.iterdir()
