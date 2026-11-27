@@ -1,6 +1,6 @@
 """The screen rotation (SPEC §5.5): one screen at a time, each for its turn.
 
-Takeovers, quiet hours and wipes are not here yet.
+The favorite’s live game temporarily replaces the normal rotation.
 """
 
 import math
@@ -13,17 +13,20 @@ from PIL import Image
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
 from matrixd.screens.local_ai import LocalAi
+from matrixd.screens.nfl_live import PAGE_SECONDS as NFL_LIVE_PAGE_SECONDS
+from matrixd.screens.nfl_live import NflLive, NflSlate
 from matrixd.screens.nfl_next import PAGE_SECONDS as NFL_PAGE_SECONDS
 from matrixd.screens.nfl_next import NflNext
 from matrixd.screens.vitals import PAGE_SECONDS, Vitals
 
-DEFAULT_SCREENS = ("clock", "vitals", "local_ai", "nfl_next")
+DEFAULT_SCREENS = ("clock", "vitals", "local_ai", "nfl_next", "nfl_slate")
 # Seconds; config.example.toml [rotation.durations] overrides them.
 DEFAULT_DURATIONS = {
     "clock": 10,
     "vitals_page": PAGE_SECONDS,
     "local_ai": 8,
     "nfl_next_page": NFL_PAGE_SECONDS,
+    "nfl_live_page": NFL_LIVE_PAGE_SECONDS,
 }
 
 
@@ -34,6 +37,7 @@ class Entry:
     seconds: Callable[[Context], float]  # how long its turn lasts
     needs: tuple[str, ...] = ()  # providers whose failures skip the screen
     optional: tuple[str, ...] = ()  # providers whose data can be omitted
+    live_rotation: tuple["Entry", ...] = ()
 
 
 def build_entries(
@@ -49,6 +53,8 @@ def build_entries(
     vitals = Vitals(durations["vitals_page"])
     team = nfl_team.upper()
     nfl_next = NflNext(team, durations["nfl_next_page"])
+    slate = NflSlate()
+    live = NflLive(team, durations["nfl_live_page"])
     built = {
         entry.name: entry
         for entry in (
@@ -66,6 +72,7 @@ def build_entries(
                 if team
                 else (),
             ),
+            Entry("nfl_slate", slate, slate.seconds, optional=("nfl_scoreboard",)),
             Entry(
                 "vitals",
                 vitals,
@@ -80,6 +87,20 @@ def build_entries(
             ),
         )
     }
+    if team:
+        score = Entry("nfl_live", live, lambda ctx: 20, optional=("nfl_scoreboard",))
+        built["nfl_live"] = replace(
+            score,
+            seconds=lambda ctx: 2 * live.page_seconds,
+            live_rotation=(
+                score,
+                replace(built["clock"], seconds=lambda ctx: 5),
+                replace(built["vitals"], seconds=lambda ctx: 5),
+            ),
+        )
+    names = list(names)
+    if team and "nfl_live" not in names:
+        names.append("nfl_live")
     for name in names:
         if name not in built:
             log(f"skipping screen {name!r}: not built yet")
@@ -103,8 +124,19 @@ class Rotation:
         log: Callable[[str], None],
     ):
         self.entries = entries
+        self._live_entries = next(
+            (entry.live_rotation for entry in entries if entry.live_rotation), ()
+        )
+        self._live = self._live_entries[0].screen if self._live_entries else None
+        self._in_live_rotation = False
+        self._game_key: tuple | None = None
+        self._final: tuple[dict, float] | None = None
         # Only the providers that a screen reads are polled.
-        needed = {name for entry in entries for name in (*entry.needs, *entry.optional)}
+        needed = {
+            name
+            for entry in (*entries, *self._live_entries)
+            for name in (*entry.needs, *entry.optional)
+        }
         self.providers = {n: p for n, p in providers.items() if n in needed}
         self.size = (width, height)
         self._now = now
@@ -116,12 +148,20 @@ class Rotation:
 
     def render(self, elapsed: float) -> Image.Image:
         base, failed = self.poll(elapsed)
-        count = len(self.entries)
+        live = self._live.live_game(base) if self._live else None
+        self._track_final(base, live, elapsed)
+        if bool(live) != self._in_live_rotation:
+            self._in_live_rotation = bool(live)
+            self._index, self._since = 0, None
+        entries = self._live_entries if live else self.entries
+        if self._final and not live:
+            base = replace(base, nfl_final=self._final[0])
+        count = len(entries)
         # Every entry once, and the current one again from the start of a turn.
         for _ in range(count + 1):
             if not count:
                 break
-            entry = self.entries[self._index]
+            entry = entries[self._index]
             since = elapsed if self._since is None else self._since
             ctx = replace(base, elapsed=elapsed - since)
             try:
@@ -140,6 +180,23 @@ class Rotation:
             self._since = None
         return base.canvas()
 
+    @staticmethod
+    def _key(game: dict) -> tuple:
+        return (game["id"],) if game.get("id") else (game.get("kickoff"),)
+
+    def _track_final(self, ctx: Context, live: dict | None, elapsed: float) -> None:
+        if self._final and elapsed >= self._final[1]:
+            self._final = None
+        if live:
+            self._game_key = self._key(live)
+            self._final = None
+        elif self._game_key is not None and not ctx.nfl_scoreboard_stale:
+            for game in self._live.favorite_games(ctx):
+                if game.get("state") == "post" and self._key(game) == self._game_key:
+                    self._final = game, elapsed + 30 * 60
+                    self._game_key = None
+                    break
+
     def freeze(self) -> None:
         """Reads every provider once more, and keeps those readings from now on."""
         self._frozen = self.poll(0.0)
@@ -151,7 +208,14 @@ class Rotation:
         """
         ctx, failed = self.poll(0.0)
         frames = 0
-        for entry in self.entries:
+        entries = (
+            self._live_entries
+            if self._live and self._live.live_game(ctx)
+            else self.entries
+        )
+        if self._final and entries is self.entries:
+            ctx = replace(ctx, nfl_final=self._final[0])
+        for entry in entries:
             try:
                 if self._shows(entry, ctx, failed):
                     # render()'s margin; every turn shows at least one frame.

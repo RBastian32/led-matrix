@@ -32,10 +32,11 @@ label = "EXAM"
 at = "2026-12-10T08:00:00-06:00"
 
 [rotation]
-screens = ["clock", "vitals", "local_ai", "weather", "countdowns", "nfl_next", "agent_loop"]
+screens = ["clock", "vitals", "local_ai", "weather", "countdowns", "nfl_next", "nfl_slate", "agent_loop"]
 
 [rotation.durations]         # seconds
 clock = 10
 vitals_page = 5              # vitals has two pages with a GPU, else one
 local_ai = 8
 nfl_next_page = 4            # seconds per NFL text page
+nfl_live_page = 5            # seconds per live score or situation page

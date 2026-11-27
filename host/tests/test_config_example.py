@@ -23,9 +23,16 @@ EXPECTED = {
             "weather",
             "countdowns",
             "nfl_next",
+            "nfl_slate",
             "agent_loop",
         ],
-        "durations": {"clock": 10, "vitals_page": 5, "local_ai": 8, "nfl_next_page": 4},
+        "durations": {
+            "clock": 10,
+            "vitals_page": 5,
+            "local_ai": 8,
+            "nfl_next_page": 4,
+            "nfl_live_page": 5,
+        },
     },
 }
 

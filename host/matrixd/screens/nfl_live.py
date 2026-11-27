@@ -1,0 +1,178 @@
+"""The favorite's live score and the league slate on a 32×16 panel."""
+
+import math
+import re
+
+from PIL import Image, ImageDraw
+
+from matrixd.render.fonts import NORMAL, TINY
+from matrixd.render.text import text, text_width
+from matrixd.screens.base import WHITE, Context, Screen
+from matrixd.screens.nfl_next import team_color
+
+PAGE_SECONDS = 5
+_SLATE_STEP_SECONDS = 0.5
+_SLATE_PAUSE_STEPS = 3
+
+
+def _draw_line(canvas, label, y, color=WHITE, *, left=1, right=1):
+    width = canvas.width - left - right
+    for font in (NORMAL, TINY):
+        if text_width(label, font) <= width and y + font.height < canvas.height:
+            text(canvas, left + width // 2, y, label, font, color, "center")
+            break
+
+
+def _clock(game):
+    clock = game.get("clock") or ""
+    if not re.fullmatch(r"\d{1,2}:\d{2}", clock):
+        clock = ""
+    period = game.get("period") or 0
+    label = "OT" if period == 5 else f"{period - 4}OT" if period > 5 else f"Q{period}"
+    return " ".join(part for part in (label if period > 0 else "", clock) if part)
+
+
+def _down(game, width):
+    match = re.match(
+        r"([1-4](?:ST|ND|RD|TH))\s*&\s*(GOAL|\d{1,2})\b",
+        (game.get("down_distance") or "").upper(),
+    )
+    if not match:
+        return ""
+    down, distance = match.groups()
+    for label in (
+        f"{down} & {distance}",
+        f"{down}&{distance}",
+        f"{down[0]}&{distance}",
+    ):
+        if text_width(label, TINY) <= width:
+            return label
+    return ""
+
+
+def _score(team):
+    score = team.get("score")
+    return "-" if score is None else str(score)
+
+
+class NflLive(Screen):
+    def __init__(self, team: str, page_seconds: float = PAGE_SECONDS):
+        self.team = team
+        self.page_seconds = page_seconds
+
+    def favorite_games(self, ctx: Context):
+        if ctx.nfl_scoreboard_stale:
+            return
+        for game in ctx.nfl_scoreboard.get("games", []):
+            if self.team and any(
+                (game.get(side) or {}).get("abbr") == self.team
+                for side in ("away", "home")
+            ):
+                yield game
+
+    def live_game(self, ctx: Context) -> dict | None:
+        return next(
+            (g for g in self.favorite_games(ctx) if g.get("state") == "in"), None
+        )
+
+    def is_relevant(self, ctx: Context) -> bool:
+        return ctx.nfl_final is not None or self.live_game(ctx) is not None
+
+    def render(self, ctx: Context) -> Image.Image:
+        game = ctx.nfl_final or self.live_game(ctx)
+        return self.render_game(ctx, game) if game else ctx.canvas()
+
+    def render_game(self, ctx: Context, game: dict) -> Image.Image:
+        canvas = ctx.canvas()
+        draw = ImageDraw.Draw(canvas)
+        final = game.get("state") == "post"
+        if final or int((ctx.elapsed + 1e-6) / self.page_seconds) % 2 == 0:
+            for side, y in (("away", 1), ("home", 8)):
+                team = game.get(side) or {}
+                label = f"{team.get('abbr') or '---'} {_score(team)}"
+                _draw_line(
+                    canvas,
+                    label,
+                    y,
+                    team_color(team),
+                    left=1 if final else 4,
+                    right=4 if final else 1,
+                )
+                if not final and game.get("possession") == side:
+                    draw.point((2, y + 2), fill=WHITE)
+            if final and ctx.width >= 5 and ctx.height >= 11:
+                text(canvas, ctx.width - 4, 6, "F", TINY, WHITE)
+        elif "HALFTIME" in (game.get("detail") or "").upper():
+            if game.get("red_zone") or text_width("HALFTIME", TINY) > ctx.width:
+                _draw_line(canvas, "HALF", 5)
+            else:
+                _draw_line(canvas, "HALFTIME", 5, left=0, right=0)
+        else:
+            _draw_line(canvas, _clock(game), 1)
+            _draw_line(canvas, _down(game, ctx.width - 2), 8)
+
+        if not final and game.get("red_zone"):
+            red = round(64 + 191 * (1 + math.cos(math.tau * ctx.elapsed)) / 2)
+            draw.rectangle((0, 0, ctx.width - 1, ctx.height - 1), outline=(red, 0, 0))
+        return canvas
+
+
+class NflSlate(Screen):
+    def _rows(self, ctx: Context):
+        if ctx.nfl_scoreboard_stale:
+            return []
+        now = ctx.now.timestamp()
+        nearby = [
+            game
+            for game in ctx.nfl_scoreboard.get("games", [])
+            if game.get("kickoff")
+            and abs(game["kickoff"].timestamp() - now) <= 36 * 3600
+            and game.get("state") in ("pre", "in", "post")
+            and all((game.get(side) or {}).get("abbr") for side in ("away", "home"))
+        ]
+        rows = []
+        for game in sorted(nearby, key=lambda game: game["kickoff"]):
+            away, home = game["away"], game["home"]
+            if game["state"] == "pre":
+                local = game["kickoff"].astimezone(ctx.now.tzinfo)
+                rows.append(
+                    f"{away['abbr']} @ {home['abbr']} {local.hour % 12 or 12}:{local.minute:02}"
+                )
+            else:
+                status = "F" if game["state"] == "post" else _clock(game)
+                rows.append(
+                    f"{away['abbr']} {_score(away)}-{_score(home)} {home['abbr']} {status}".rstrip()
+                )
+        return rows
+
+    def _pages(self, ctx):
+        rows = self._rows(ctx)
+        capacity = (ctx.width + 1) // (TINY.width + 1)
+        if not capacity:
+            return
+        for i in range(max(1, len(rows) - 1) if rows else 0):
+            pair = rows[i : i + 2]
+            steps = max(0, max(map(len, pair)) - capacity)
+            yield pair, capacity, steps
+
+    def is_relevant(self, ctx: Context) -> bool:
+        return next(self._pages(ctx), None) is not None
+
+    def seconds(self, ctx: Context) -> float:
+        return sum(
+            (steps + _SLATE_PAUSE_STEPS) * _SLATE_STEP_SECONDS
+            for _, _, steps in self._pages(ctx)
+        )
+
+    def render(self, ctx: Context) -> Image.Image:
+        canvas = ctx.canvas()
+        step = int((ctx.elapsed + 1e-6) / _SLATE_STEP_SECONDS)
+        for rows, capacity, steps in self._pages(ctx):
+            if step < steps + _SLATE_PAUSE_STEPS:
+                for row, y in zip(rows, (1, 9)):
+                    if y + TINY.height <= ctx.height:
+                        offset = min(step, max(0, len(row) - capacity))
+                        text(canvas, 0, y, row[offset : offset + capacity], TINY, WHITE)
+                break
+            step -= steps + _SLATE_PAUSE_STEPS
+        return canvas

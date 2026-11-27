@@ -84,7 +84,7 @@ def _matchup(game: dict, team: str):
     return {}, {}, False
 
 
-def _color(side: dict):
+def team_color(side: dict):
     color = side.get("color")
     return (
         color if color and color != WHITE else _TEAM_COLORS.get(side.get("abbr"), WHITE)
@@ -140,7 +140,7 @@ class NflNext(Screen):
                 yield (
                     self.page_seconds,
                     (
-                        (f"@ {abbr}" if away else abbr, _color(opponent)),
+                        (f"@ {abbr}" if away else abbr, team_color(opponent)),
                         (_countdown(seconds), primary),
                     ),
                     NORMAL,
@@ -192,7 +192,7 @@ class NflNext(Screen):
                         line = f"{abbr}{wins_losses}"
                 if text_width(line, TINY) > ctx.width:
                     line = abbr
-                rows.append((line, _color(team)))
+                rows.append((line, team_color(team)))
         # Advance by whole rows so glyphs stay intact as the standings scroll.
         for i in range(max(1, len(rows) - 1) if rows else 0):
             yield _STANDINGS_STEP_SECONDS, rows[i : i + 2], TINY
