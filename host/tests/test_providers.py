@@ -683,23 +683,30 @@ def test_get_sends_the_query_string(loopback):
     assert any(data.startswith(b"GET /standings?level=3 HTTP") for data in seen)
 
 
+@pytest.mark.parametrize(
+    "owner, name",
+    [
+        pytest.param(socket, "getaddrinfo", id="dns"),
+        pytest.param(socket.socket, "connect", id="connect"),
+    ],
+)
 def test_get_gives_up_on_a_hung_setup_and_the_provider_recovers(
-    clock, loopback, monkeypatch
+    clock, loopback, monkeypatch, owner, name
 ):
     body = json.dumps(fixture("ollama")).encode()
     url = loopback((HEAD + b"\r\n" + body, False))
     release = threading.Event()
-    lookups = []
-    lookup = socket.getaddrinfo
+    callers = []
+    real = getattr(owner, name)
 
     def hang_first(*args, **kwargs):
-        lookups.append(threading.current_thread())
-        if len(lookups) == 1:
+        callers.append(threading.current_thread())
+        if len(callers) == 1:
             release.wait(TRICKLE_LIMIT_S)
             raise OSError("late")
-        return lookup(*args, **kwargs)
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(socket, "getaddrinfo", hang_first)
+    monkeypatch.setattr(owner, name, hang_first)
     provider = OllamaProvider(url, clock=clock, submit=inline)
     provider.timeout = 0.2
 
@@ -712,7 +719,7 @@ def test_get_gives_up_on_a_hung_setup_and_the_provider_recovers(
     assert provider.fetch()["models"]
     assert not provider.stale
     release.set()
-    lookups[0].join(TRICKLE_LIMIT_S)
+    callers[0].join(TRICKLE_LIMIT_S)
 
 
 def test_get_sends_nothing_when_the_setup_ends_after_the_deadline(
