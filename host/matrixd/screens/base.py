@@ -44,6 +44,8 @@ class Context:
     nfl_standings_stale: bool = False
     nfl_final: dict | None = None
     nfl_featured: dict | None = None
+    weather: dict = field(default_factory=dict)
+    weather_stale: bool = False
 
     @property
     def fresh_system(self) -> dict:
@@ -54,6 +56,11 @@ class Context:
     def fresh_gpu(self) -> dict:
         """The GPU readings, or nothing if they are stale."""
         return {} if self.gpu_stale else self.gpu
+
+    @property
+    def fresh_weather(self) -> dict:
+        """The weather readings, or nothing if they are stale."""
+        return {} if self.weather_stale else self.weather
 
     @property
     def models(self) -> list[dict]:

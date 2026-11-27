@@ -1,0 +1,257 @@
+"""The Open-Meteo weather provider (SPEC §5.4). No network."""
+
+import io
+import itertools
+import json
+import urllib.parse
+from pathlib import Path
+
+import pytest
+from matrixd.providers.base import MAX_TIMEOUT_S
+from matrixd.providers.weather import (
+    FORECAST_URL,
+    POLL_INTERVAL_S,
+    RETRY_INTERVAL_S,
+    WeatherProvider,
+    forecast_url,
+    has_location,
+    wmo_condition,
+)
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def weather_fixture() -> dict:
+    return json.loads((FIXTURES / "weather.json").read_text())
+
+
+def inline(job):
+    job()
+
+
+class FakeHttp:
+    def __init__(self, data):
+        self.data = data
+        self.error = None
+        self.requests = []
+
+    def __call__(self, url, timeout):
+        self.requests.append((url, timeout))
+        if self.error:
+            raise self.error
+        body = (
+            self.data if isinstance(self.data, bytes) else json.dumps(self.data).encode()
+        )
+        return io.BytesIO(body)
+
+
+def make_provider(clock, lat=45.0, lon=0.0, units="imperial", data=None, submit=inline):
+    fake = FakeHttp(weather_fixture() if data is None else data)
+    provider = WeatherProvider(
+        lat, lon, units, urlopen=fake, clock=clock, submit=submit
+    )
+    return provider, fake
+
+
+def test_weather_success_parses_current_daily_and_12h_precip(clock):
+    provider, fake = make_provider(clock)
+    assert provider.stale
+    assert provider.poll_interval == POLL_INTERVAL_S == 15 * 60
+    assert provider.retry_interval == RETRY_INTERVAL_S == 30.0
+    assert provider.timeout <= MAX_TIMEOUT_S
+
+    value = provider.fetch()
+    assert not provider.stale
+    assert value == {
+        "temp": 54.6,
+        "high": 61.2,
+        "low": 41.8,
+        "weather_code": 2,
+        "condition": "cloud",
+        "cloud_cover": 45.0,
+        "precipitation": 0.0,
+        "rain": 0.0,
+        "snowfall": 0.0,
+        "is_day": True,
+        "precip_prob_12h": [10, 15, 20, 35, 50, 60, 45, 30, 20, 10, 5, 0],
+        "units": "imperial",
+    }
+    assert len(fake.requests) == 1
+    url, timeout = fake.requests[0]
+    assert timeout == provider.timeout
+    assert url.startswith(FORECAST_URL)
+    params = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    assert params["latitude"] == ["45.0"]
+    assert params["longitude"] == ["0.0"]
+    assert params["temperature_unit"] == ["fahrenheit"]
+    assert params["timezone"] == ["auto"]
+
+
+def test_metric_units_request_celsius(clock):
+    provider, fake = make_provider(clock, units="metric")
+    value = provider.fetch()
+    assert value["units"] == "metric"
+    params = urllib.parse.parse_qs(urllib.parse.urlsplit(fake.requests[0][0]).query)
+    assert params["temperature_unit"] == ["celsius"]
+
+
+def test_every_key_is_present_and_falsy_before_first_read(clock):
+    empty = make_provider(clock, submit=lambda job: None)[0].fetch()
+    full = make_provider(clock)[0].fetch()
+    assert empty.keys() == full.keys()
+    assert not any(empty.values())
+
+
+def test_unset_location_makes_no_http_request(clock):
+    provider, fake = make_provider(clock, lat=0.0, lon=0.0)
+    value = provider.fetch()
+    assert fake.requests == []
+    assert value == provider.empty()
+
+
+@pytest.mark.parametrize(
+    ("lat", "lon", "expected"),
+    [
+        (0.0, 0.0, False),
+        (0, 0, False),
+        (45.0, 0.0, True),
+        (0.0, -75.0, True),
+        (41.88, -87.63, True),
+        (-33.87, 151.21, True),
+        (91.0, 0.0, False),
+        (0.0, -181.0, False),
+        (float("nan"), 10.0, False),
+        (True, 10.0, False),
+    ],
+)
+def test_has_location(lat, lon, expected):
+    assert has_location(lat, lon) is expected
+
+
+def test_failure_marks_stale_keeps_cache_and_backs_off(clock):
+    jobs = []
+
+    def submit(job):
+        jobs.append(clock.now)
+        job()
+
+    provider, fake = make_provider(clock, submit=submit)
+    good = provider.fetch()
+    assert not provider.stale
+
+    fake.error = OSError("offline")
+    clock.now += provider.poll_interval
+    assert provider.fetch() == good
+    assert provider.stale
+
+    for _ in range(2500):
+        clock.now += 1
+        provider.fetch()
+    gaps = [b - a for a, b in itertools.pairwise(jobs[1:])]
+    assert gaps[:5] == [60, 120, 240, 480, 900]
+
+    fake.error = None
+    clock.now += provider.poll_interval
+    assert provider.fetch() == good
+    assert not provider.stale
+
+
+def test_waits_15_minutes_between_successful_reads(clock):
+    provider, fake = make_provider(clock)
+    provider.fetch()
+    assert len(fake.requests) == 1
+    clock.now += POLL_INTERVAL_S - 1
+    provider.fetch()
+    assert len(fake.requests) == 1
+    clock.now += 1
+    provider.fetch()
+    assert len(fake.requests) == 2
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"not json", b"[]", b"{}", b'{"current": []}', b'{"current": null}'],
+)
+def test_bad_reply_marks_stale(clock, body):
+    provider, _ = make_provider(clock, data=body)
+    provider.fetch()
+    assert provider.stale
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        (0, "clear"),
+        (1, "clear"),
+        (2, "cloud"),
+        (3, "cloud"),
+        (45, "cloud"),
+        (48, "cloud"),
+        (51, "rain"),
+        (55, "rain"),
+        (61, "rain"),
+        (65, "rain"),
+        (66, "rain"),
+        (71, "snow"),
+        (75, "snow"),
+        (77, "snow"),
+        (80, "rain"),
+        (82, "rain"),
+        (85, "snow"),
+        (86, "snow"),
+        (95, "rain"),
+        (99, "rain"),
+        (None, None),
+        (120, None),
+    ],
+)
+def test_wmo_condition_mapping(code, expected):
+    assert wmo_condition(code) == expected
+
+
+def test_missing_and_malformed_fields_become_none(clock):
+    data = {
+        "current": {
+            "temperature_2m": "warm",
+            "weather_code": True,
+            "cloud_cover": 150,
+            "precipitation": -2.0,
+            "rain": float("nan"),
+            "snowfall": None,
+            "is_day": 5,
+        },
+        "hourly": {"time": "bad", "precipitation_probability": [10, "bad", 200, True]},
+        "daily": {"temperature_2m_max": [], "temperature_2m_min": ["cold"]},
+    }
+    provider, _ = make_provider(clock, data=data)
+    value = provider.fetch()
+    assert not provider.stale
+    assert value["temp"] is None
+    assert value["high"] is None
+    assert value["low"] is None
+    assert value["weather_code"] is None
+    assert value["condition"] is None
+    assert value["cloud_cover"] is None
+    assert value["precipitation"] is None
+    assert value["rain"] is None
+    assert value["snowfall"] is None
+    assert value["is_day"] is None
+    assert value["precip_prob_12h"] == [10, None, None, None]
+
+
+def test_condition_fallback_when_weather_code_missing(clock):
+    for current, expected in [
+        ({"snowfall": 0.4}, "snow"),
+        ({"rain": 1.2}, "rain"),
+        ({"precipitation": 0.5}, "rain"),
+        ({"cloud_cover": 80}, "cloud"),
+        ({"cloud_cover": 10}, "clear"),
+    ]:
+        provider, _ = make_provider(clock, data={"current": current})
+        assert provider.fetch()["condition"] == expected
+
+
+def test_forecast_url_uses_open_meteo():
+    url = forecast_url(41.88, -87.63, "imperial")
+    assert url.startswith(FORECAST_URL)
+    assert "41.88" in url and "-87.63" in url

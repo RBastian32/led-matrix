@@ -22,18 +22,27 @@ from matrixd.providers.in_use import in_use_provider
 from matrixd.providers.nfl import nfl_providers, team_abbr
 from matrixd.providers.ollama import DEFAULT_BASE_URL, OllamaProvider
 from matrixd.providers.system import SystemProvider
+from matrixd.providers.weather import VALID_UNITS, WeatherProvider
 from matrixd.render.canvas import new_canvas, pixels
 from matrixd.render.color import parse_rgb
 from matrixd.render.scroll import message_marquee
 from matrixd.scheduler import DEFAULT_SCREENS, Rotation, build_entries
 from matrixd.screens.local_ai import DEFAULT_VRAM_TOTAL_GB
 from matrixd.screens.nfl_next import favorite_color
+from matrixd.screens.sky import SKY_SCENES, SkyPreview
 from matrixd.showcase import Showcase
 from matrixd.sim import largest_scale, show_window, write_pngs
 from matrixd.snake_play import DEFAULT_HIGHSCORE, Terminal, snake_command
 from matrixd.transport import Transport, is_matrix, open_serial, usb_product
 
-DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.example.toml"
+_HOST_DIR = Path(__file__).resolve().parent.parent
+LOCAL_CONFIG = _HOST_DIR / "config.toml"
+DEFAULT_CONFIG = _HOST_DIR / "config.example.toml"
+
+
+def default_config() -> Path:
+    """host/config.toml when it exists, else config.example.toml."""
+    return LOCAL_CONFIG if LOCAL_CONFIG.exists() else DEFAULT_CONFIG
 # send-test run time; demo and showcase run one full cycle instead
 DEFAULT_SECONDS = 10
 TEXT_COLOUR = (255, 255, 255)
@@ -81,6 +90,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--celebration",
         choices=celebrations.KINDS,
         help="preview a score celebration instead of the screen rotation",
+    )
+    shown.add_argument(
+        "--sky",
+        nargs="?",
+        const="cycle",
+        choices=("cycle", *SKY_SCENES),
+        help="preview the sky screen (cycles all scenes by default, or pick one)",
     )
     sim.add_argument("--scale", type=_positive_int, default=12, help="pixel scale")
     sim.add_argument("--out", help="directory for a PNG sequence, instead of a window")
@@ -145,7 +161,9 @@ def build_parser() -> argparse.ArgumentParser:
     ports = sub.add_parser("list-ports", help="list serial ports")
     for command in (run, sim, send_test, snake, busy, ports):
         command.add_argument(
-            "--config", default=DEFAULT_CONFIG, help="path to the config TOML"
+            "--config",
+            default=None,
+            help="path to the config TOML (default: host/config.toml or config.example.toml)",
         )
     return parser
 
@@ -190,6 +208,10 @@ def _quiet_hours(table) -> tuple[day_time, day_time] | None:
     return start, end
 
 
+def _coordinate(value, limit: float) -> bool:
+    return type(value) in (int, float) and math.isfinite(value) and -limit <= value <= limit
+
+
 def load_settings(path: str | Path) -> dict:
     """What run, sim, snake and busy need besides load_config.
 
@@ -203,6 +225,9 @@ def load_settings(path: str | Path) -> dict:
         rotation = config.get("rotation", {})
         ollama = config.get("ollama", {})
         favorites = config.get("favorites", {})
+        location = config.get("location", {})
+        if not isinstance(location, dict):
+            raise ValueError(f"bad config {path}: bad [location]")
         settings = {
             "fps": config.get("fps", DEFAULT_FPS),
             "brightness": config.get("brightness"),
@@ -212,6 +237,9 @@ def load_settings(path: str | Path) -> dict:
             "vram_total_gb": ollama.get("vram_total_gb", DEFAULT_VRAM_TOTAL_GB),
             "base_url": ollama.get("base_url", DEFAULT_BASE_URL),
             "nfl_team": favorites.get("nfl_team", ""),
+            "lat": location.get("lat", 0.0),
+            "lon": location.get("lon", 0.0),
+            "units": location.get("units", "imperial"),
         }
         screens, brightness = settings["screens"], settings["brightness"]
         checks = {
@@ -228,12 +256,17 @@ def load_settings(path: str | Path) -> dict:
             "[ollama] vram_total_gb": _positive_number(settings["vram_total_gb"]),
             "[ollama] base_url": isinstance(settings["base_url"], str),
             "[favorites] nfl_team": isinstance(settings["nfl_team"], str),
+            "[location] lat": _coordinate(settings["lat"], 90.0),
+            "[location] lon": _coordinate(settings["lon"], 180.0),
+            "[location] units": settings["units"] in VALID_UNITS,
         }
     except AttributeError as error:  # a table that is not a table
         raise ValueError(f"bad config {path}: {error}") from error
     for key, good in checks.items():
         if not good:
             raise ValueError(f"bad config {path}: bad {key}")
+    settings["lat"] = float(settings["lat"])
+    settings["lon"] = float(settings["lon"])
     try:
         color = favorites.get("color")
         settings["nfl_color"] = None if color is None else parse_rgb(color)
@@ -259,11 +292,13 @@ def build_rotation(
     sign=lambda: None,
 ) -> Rotation:
     """The rotation; providers None means the real ones."""
+    lat, lon = settings.get("lat", 0.0), settings.get("lon", 0.0)
     if providers is None:
         providers = {
             "system": SystemProvider(),
             "gpu": GpuProvider(),
             "ollama": OllamaProvider(settings["base_url"]),
+            "weather": WeatherProvider(lat, lon, settings.get("units", "imperial")),
             **nfl_providers(settings["nfl_team"]),
         }
     entries = build_entries(
@@ -274,6 +309,8 @@ def build_rotation(
         nfl_team=settings["nfl_team"],
         nfl_color=settings["nfl_color"],
         fps=settings["fps"],
+        lat=lat,
+        lon=lon,
     )
     return Rotation(
         entries,
@@ -423,6 +460,9 @@ def sim_command(
         )
         render = preview.loop
         cycle_seconds = lambda: preview.seconds
+    elif args.sky:
+        preview = SkyPreview(width, height, args.sky)
+        render, cycle_seconds = preview.draw, lambda: preview.cycle_seconds
     elif settings is None:
         showcase = Showcase(width, height)
         render, cycle_seconds = showcase.draw, lambda: showcase.cycle_seconds
@@ -472,15 +512,16 @@ def main(
     args = parser.parse_args(argv)
     if getattr(args, "pattern", None) == "text" and not args.text:
         parser.error("send-test text needs a message")
+    config_path = args.config if args.config is not None else default_config()
     try:
-        serial_port, width, height = load_config(args.config)
+        serial_port, width, height = load_config(config_path)
         settings = None
         if (
             args.command in ("run", "snake", "busy")
-            or (args.command == "sim" and not args.showcase)
+            or (args.command == "sim" and not args.showcase and not args.sky)
             or getattr(args, "pattern", None) in celebrations.KINDS
         ):
-            settings = load_settings(args.config)
+            settings = load_settings(config_path)
     except ValueError as error:
         print(f"matrixd: {error}", file=sys.stderr)
         return 2

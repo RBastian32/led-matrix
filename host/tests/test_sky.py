@@ -1,0 +1,451 @@
+"""The animated sky screen, astronomy, sim preview and config.toml default."""
+
+from datetime import UTC, datetime, timedelta, timezone
+
+import pytest
+from matrixd import __main__ as cli
+from matrixd.__main__ import build_rotation, load_settings, main
+from matrixd.providers.weather import WeatherProvider
+from matrixd.scheduler import DEFAULT_SCREENS
+from matrixd.screens.base import Context
+from matrixd.screens.sky import (
+    SKY_SCENES,
+    Sky,
+    SkyPreview,
+    moon_position,
+    sun_position,
+)
+from PIL import Image
+
+# Generic mid-latitude coordinates (45°N, Prime Meridian) so UTC == local solar time
+# and no real person's location is committed.
+LAT, LON = 45.0, 0.0
+
+# 2026-03-20 is the vernal equinox: sunrise ~06:07 UTC, solar noon ~12:07 UTC,
+# sunset ~18:07 UTC at (45°N, 0°E).
+SUNRISE = datetime(2026, 3, 20, 6, 12, tzinfo=UTC)
+DAY = datetime(2026, 3, 20, 12, 7, tzinfo=UTC)
+SUNSET = datetime(2026, 3, 20, 18, 2, tzinfo=UTC)
+# 2026-04-02 is full moon: at midnight UTC the sun is deep below the horizon and
+# the full moon is high in the sky.
+NIGHT_MOON = datetime(2026, 4, 2, 0, 0, tzinfo=UTC)
+# 2026-03-19 is new moon: at midnight UTC both sun and moon are below the horizon.
+NIGHT_NEW_MOON = datetime(2026, 3, 19, 0, 0, tzinfo=UTC)
+
+CLEAR = {
+    "weather_code": 0,
+    "condition": "clear",
+    "cloud_cover": 0.0,
+    "precipitation": 0.0,
+    "rain": 0.0,
+    "snowfall": 0.0,
+    "is_day": True,
+}
+CLOUDY = {
+    "weather_code": 3,
+    "condition": "cloud",
+    "cloud_cover": 85.0,
+    "precipitation": 0.0,
+    "rain": 0.0,
+    "snowfall": 0.0,
+    "is_day": True,
+}
+RAINY = {
+    "weather_code": 63,
+    "condition": "rain",
+    "cloud_cover": 95.0,
+    "precipitation": 3.5,
+    "rain": 3.5,
+    "snowfall": 0.0,
+    "is_day": True,
+}
+SNOWY = {
+    "weather_code": 73,
+    "condition": "snow",
+    "cloud_cover": 90.0,
+    "precipitation": 1.2,
+    "rain": 0.0,
+    "snowfall": 1.5,
+    "is_day": True,
+}
+
+
+def ctx(now=DAY, weather=None, weather_stale=False, elapsed=0.0, width=32, height=16):
+    return Context(
+        width=width,
+        height=height,
+        now=now,
+        elapsed=elapsed,
+        weather=dict(CLEAR) if weather is None else weather,
+        weather_stale=weather_stale,
+    )
+
+
+def avg_rgb(image: Image.Image, box: tuple[int, int, int, int]) -> tuple[float, ...]:
+    crop = image.crop(box)
+    pixels = list(crop.get_flattened_data())
+    return tuple(sum(p[i] for p in pixels) / len(pixels) for i in range(3))
+
+
+# -- astronomy ----------------------------------------------------------------
+
+
+def test_sun_position_matches_sunrise_noon_sunset_and_night():
+    rise = sun_position(SUNRISE, LAT, LON)
+    noon = sun_position(DAY, LAT, LON)
+    set_ = sun_position(SUNSET, LAT, LON)
+    night = sun_position(NIGHT_MOON, LAT, LON)
+
+    assert -2.0 <= rise.altitude <= 4.0
+    assert rise.hour_angle < 0  # rising in the east
+
+    assert 43.0 <= noon.altitude <= 47.0
+    assert abs(noon.hour_angle) < 0.05  # near meridian
+
+    assert -2.0 <= set_.altitude <= 4.0
+    assert set_.hour_angle > 0  # setting in the west
+
+    assert night.altitude < -35.0
+
+
+def test_sun_position_respects_timezone_offset():
+    utc_pos = sun_position(DAY, LAT, LON)
+    shifted = DAY.astimezone(timezone(timedelta(hours=-6)))
+    local_pos = sun_position(shifted, LAT, LON)
+    assert local_pos.altitude == pytest.approx(utc_pos.altitude, abs=1e-6)
+    assert local_pos.hour_angle == pytest.approx(utc_pos.hour_angle, abs=1e-6)
+
+
+def test_moon_position_tracks_full_and_new_moon():
+    full = moon_position(NIGHT_MOON, LAT, LON)
+    new = moon_position(NIGHT_NEW_MOON, LAT, LON)
+    assert full.altitude > 20.0
+    assert full.illumination > 0.9
+    assert new.altitude < -20.0
+    assert new.illumination < 0.1
+
+
+# -- relevance and unset location --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("lat", "lon", "relevant"),
+    [
+        (0.0, 0.0, False),
+        (45.0, 0.0, True),
+        (0.0, -87.6, True),
+        (41.88, -87.63, True),
+    ],
+)
+def test_sky_relevance_requires_configured_location(lat, lon, relevant):
+    screen = Sky(lat, lon)
+    assert screen.is_relevant(ctx()) is relevant
+    assert isinstance(screen.priority(ctx()), int)
+
+
+# -- scenes, weather states, animation and goldens ----------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "now", "weather", "elapsed"),
+    [
+        ("sky_day", DAY, CLEAR, 0.0),
+        ("sky_sunrise", SUNRISE, CLEAR, 0.0),
+        ("sky_sunset", SUNSET, CLEAR, 0.0),
+        ("sky_night", NIGHT_MOON, CLEAR, 0.0),
+        ("sky_cloud", DAY, CLOUDY, 0.0),
+        ("sky_rain", DAY, RAINY, 0.0),
+        ("sky_snow", DAY, SNOWY, 0.0),
+    ],
+)
+def test_sky_golden(golden, name, now, weather, elapsed):
+    frame = Sky(LAT, LON).render(ctx(now=now, weather=weather, elapsed=elapsed))
+    assert frame.size == (32, 16)
+    golden(frame, name)
+
+
+def test_day_sunrise_sunset_and_night_have_distinct_palettes():
+    sky = Sky(LAT, LON)
+    day = sky.render(ctx(now=DAY, weather=CLEAR))
+    sunrise = sky.render(ctx(now=SUNRISE, weather=CLEAR))
+    sunset = sky.render(ctx(now=SUNSET, weather=CLEAR))
+    night = sky.render(ctx(now=NIGHT_MOON, weather=CLEAR))
+
+    # Clear day sky is predominantly blue.
+    dr, dg, db = avg_rgb(day, (0, 0, 32, 13))
+    assert db > dr and db > dg
+
+    # Night sky is dark.
+    nr, ng, nb = avg_rgb(night, (0, 0, 32, 13))
+    assert max(nr, ng, nb) < 60
+
+    # Sunrise horizon glows warm on the left (east); sunset glows warm on the right (west).
+    sr_left = avg_rgb(sunrise, (0, 8, 12, 14))
+    sr_right = avg_rgb(sunrise, (20, 8, 32, 14))
+    assert sr_left[0] > sr_left[2] and sr_left[0] > sr_right[0]
+
+    ss_left = avg_rgb(sunset, (0, 8, 12, 14))
+    ss_right = avg_rgb(sunset, (20, 8, 32, 14))
+    assert ss_right[0] > ss_right[2] and ss_right[0] > ss_left[0]
+
+
+def test_night_stars_twinkle_and_moon_appears_only_when_above_horizon():
+    sky = Sky(LAT, LON)
+    moonlit_0 = sky.render(ctx(now=NIGHT_MOON, weather=CLEAR, elapsed=0.0))
+    moonlit_1 = sky.render(ctx(now=NIGHT_MOON, weather=CLEAR, elapsed=1.5))
+    moonless = sky.render(ctx(now=NIGHT_NEW_MOON, weather=CLEAR, elapsed=0.0))
+
+    assert moonlit_0.tobytes() != moonlit_1.tobytes()  # twinkling stars
+    assert moonlit_0.tobytes() != moonless.tobytes()  # moon visible vs below horizon
+    # Moonless night still has stars that twinkle.
+    moonless_1 = sky.render(ctx(now=NIGHT_NEW_MOON, weather=CLEAR, elapsed=1.5))
+    assert moonless.tobytes() != moonless_1.tobytes()
+
+
+@pytest.mark.parametrize("weather", [CLOUDY, RAINY, SNOWY])
+def test_weather_overlays_change_the_frame_and_animate(weather):
+    sky = Sky(LAT, LON)
+    clear = sky.render(ctx(now=DAY, weather=CLEAR, elapsed=0.0))
+    t0 = sky.render(ctx(now=DAY, weather=weather, elapsed=0.0))
+    t1 = sky.render(ctx(now=DAY, weather=weather, elapsed=1.0))
+
+    assert t0.tobytes() != clear.tobytes()
+    assert t0.tobytes() != t1.tobytes()
+
+
+def test_rain_and_snow_look_different():
+    sky = Sky(LAT, LON)
+    rain = sky.render(ctx(now=DAY, weather=RAINY, elapsed=0.5))
+    snow = sky.render(ctx(now=DAY, weather=SNOWY, elapsed=0.5))
+    assert rain.tobytes() != snow.tobytes()
+
+
+@pytest.mark.parametrize("weather", [CLOUDY, RAINY, SNOWY])
+def test_stale_or_unavailable_weather_shows_clear_time_based_sky(weather):
+    sky = Sky(LAT, LON)
+    clear = sky.render(ctx(now=DAY, weather=CLEAR, elapsed=0.5))
+    stale = sky.render(ctx(now=DAY, weather=weather, weather_stale=True, elapsed=0.5))
+    missing = sky.render(ctx(now=DAY, weather={}, weather_stale=False, elapsed=0.5))
+
+    assert stale.tobytes() == clear.tobytes()
+    assert missing.tobytes() == clear.tobytes()
+
+
+def test_small_panel_does_not_crash():
+    for now in (SUNRISE, DAY, SUNSET, NIGHT_MOON):
+        for weather in (CLEAR, CLOUDY, RAINY, SNOWY):
+            frame = Sky(LAT, LON).render(
+                ctx(now=now, weather=weather, width=8, height=4)
+            )
+            assert frame.size == (8, 4)
+
+
+# -- rotation and config integration -----------------------------------------
+
+
+class FakeProvider:
+    def __init__(self, value, stale=False, error=None):
+        self.value = value
+        self.stale = stale
+        self.error = error
+        self.fetches = 0
+
+    def fetch(self):
+        self.fetches += 1
+        if self.error:
+            raise self.error
+        return self.value
+
+
+def test_sky_is_in_default_rotation():
+    assert "sky" in DEFAULT_SCREENS
+
+
+def test_rotation_skips_sky_when_location_is_unset(tmp_path):
+    cfg = tmp_path / "c.toml"
+    cfg.write_text(
+        '[panel]\nwidth = 32\nheight = 16\n'
+        '[location]\nlat = 0.0\nlon = 0.0\n'
+        '[rotation]\nscreens = ["sky", "clock"]\n'
+    )
+    settings = load_settings(cfg)
+    weather = FakeProvider(RAINY)
+    rotation = build_rotation(
+        settings, 32, 16, {"weather": weather}, lambda elapsed: DAY
+    )
+    assert "weather" not in rotation.providers
+    frame = rotation.render(0.0)
+    assert frame.tobytes() != Sky(LAT, LON).render(ctx(now=DAY, weather=RAINY)).tobytes()
+
+
+def test_rotation_renders_sky_when_location_is_set_and_handles_stale_weather(tmp_path):
+    cfg = tmp_path / "c.toml"
+    cfg.write_text(
+        '[panel]\nwidth = 32\nheight = 16\n'
+        f'[location]\nlat = {LAT}\nlon = {LON}\nunits = "imperial"\n'
+        '[rotation]\nscreens = ["sky"]\n'
+    )
+    settings = load_settings(cfg)
+    weather = FakeProvider(RAINY)
+    rotation = build_rotation(
+        settings, 32, 16, {"weather": weather}, lambda elapsed: DAY
+    )
+    assert "weather" in rotation.providers
+    assert (
+        rotation.render(0.0).tobytes()
+        == Sky(LAT, LON).render(ctx(now=DAY, weather=RAINY)).tobytes()
+    )
+
+    weather.stale = True
+    assert (
+        rotation.render(0.5).tobytes()
+        == Sky(LAT, LON).render(ctx(now=DAY, weather=CLEAR, elapsed=0.5)).tobytes()
+    )
+
+    weather.error = OSError("network down")
+    assert (
+        rotation.render(1.0).tobytes()
+        == Sky(LAT, LON).render(ctx(now=DAY, weather=CLEAR, elapsed=1.0)).tobytes()
+    )
+
+
+def test_build_rotation_creates_weather_provider_from_config(tmp_path):
+    cfg = tmp_path / "c.toml"
+    cfg.write_text(
+        '[panel]\nwidth = 32\nheight = 16\n'
+        f'[location]\nlat = {LAT}\nlon = {LON}\nunits = "metric"\n'
+        '[rotation]\nscreens = ["sky"]\n'
+    )
+    settings = load_settings(cfg)
+    rotation = build_rotation(settings, 32, 16, None, lambda elapsed: DAY)
+    assert isinstance(rotation.providers["weather"], WeatherProvider)
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "location = 1",
+        "[location]\nlat = 95.0\nlon = 0.0",
+        "[location]\nlat = 0.0\nlon = 181.0",
+        "[location]\nlat = true\nlon = 0.0",
+        '[location]\nlat = "north"\nlon = 0.0',
+        '[location]\nlat = 45.0\nlon = 0.0\nunits = "kelvin"',
+    ],
+)
+def test_bad_location_config_is_rejected(tmp_path, location):
+    cfg = tmp_path / "c.toml"
+    cfg.write_text(f"{location}\n[panel]\nwidth = 32\nheight = 16\n")
+    with pytest.raises(ValueError, match="location"):
+        load_settings(cfg)
+
+
+# -- sim --sky preview -------------------------------------------------------
+
+
+def test_sim_sky_cycle_preview_writes_all_scenes_without_providers(
+    tmp_path, clock, monkeypatch
+):
+    out = tmp_path / "frames"
+    providers = {"weather": FakeProvider(RAINY)}
+    assert (
+        main(
+            ["sim", "--sky", "--out", str(out), "--scale", "1", "--fps", "2"],
+            clock=clock,
+            sleep=clock.sleep,
+            providers=providers,
+        )
+        == 0
+    )
+    assert providers["weather"].fetches == 0
+    preview = SkyPreview(32, 16, "cycle")
+    frames = sorted(out.glob("frame_*.png"))
+    assert len(frames) == int(preview.cycle_seconds * 2)
+    # Different scenes in the cycle produce distinct frames.
+    distinct = set()
+    for path in frames:
+        with Image.open(path) as img:
+            distinct.add(img.convert("RGB").tobytes())
+    assert len(distinct) >= len(SKY_SCENES)
+
+
+@pytest.mark.parametrize("scene", SKY_SCENES)
+def test_sim_sky_single_scene_preview(tmp_path, scene):
+    out = tmp_path / f"frames_{scene}"
+    assert (
+        main(
+            [
+                "sim",
+                "--sky",
+                scene,
+                "--out",
+                str(out),
+                "--scale",
+                "1",
+                "--fps",
+                "2",
+                "--seconds",
+                "1",
+            ]
+        )
+        == 0
+    )
+    assert len(list(out.glob("frame_*.png"))) == 2
+
+
+def test_sim_sky_window_preview(fake_tk, clock):
+    fake_tk.frames = 2
+    assert main(["sim", "--sky", "sunset", "--scale", "2"], clock=clock) == 0
+    [root] = fake_tk.roots
+    assert root.destroyed
+    assert [img.size for img in root.shown] == [(64, 32)] * 2
+
+
+# -- host/config.toml default and fallback -----------------------------------
+
+
+def test_default_config_prefers_local_config_toml_and_falls_back(tmp_path, monkeypatch):
+    local = tmp_path / "config.toml"
+    example = tmp_path / "config.example.toml"
+    example.write_text("[panel]\nwidth = 32\nheight = 16\n")
+    monkeypatch.setattr(cli, "LOCAL_CONFIG", local)
+    monkeypatch.setattr(cli, "DEFAULT_CONFIG", example)
+
+    # Absent local config.toml -> falls back to config.example.toml.
+    assert cli.default_config() == example
+
+    # Present local config.toml -> used automatically when --config is not given.
+    local.write_text("[panel]\nwidth = 16\nheight = 8\n")
+    assert cli.default_config() == local
+
+    out = tmp_path / "local_frames"
+    assert (
+        main(["sim", "--sky", "day", "--out", str(out), "--scale", "1", "--seconds", "0.1"])
+        == 0
+    )
+    [path] = out.iterdir()
+    with Image.open(path) as img:
+        assert img.size == (16, 8)
+
+    # Explicit --config overrides local config.toml.
+    out_explicit = tmp_path / "explicit_frames"
+    assert (
+        main(
+            [
+                "sim",
+                "--sky",
+                "day",
+                "--config",
+                str(example),
+                "--out",
+                str(out_explicit),
+                "--scale",
+                "1",
+                "--seconds",
+                "0.1",
+            ]
+        )
+        == 0
+    )
+    [path] = out_explicit.iterdir()
+    with Image.open(path) as img:
+        assert img.size == (32, 16)

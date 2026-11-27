@@ -161,6 +161,12 @@ def no_in_use_detection(monkeypatch):
     monkeypatch.setattr(cli, "in_use_provider", lambda log: None)
 
 
+@pytest.fixture(autouse=True)
+def ignore_local_config(monkeypatch, tmp_path):
+    """Tests never pick up a developer's untracked host/config.toml."""
+    monkeypatch.setattr(cli, "LOCAL_CONFIG", tmp_path / "no-config.toml")
+
+
 @pytest.fixture
 def free_port():
     """A localhost port that nothing listens on."""

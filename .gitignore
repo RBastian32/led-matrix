@@ -3,3 +3,4 @@ firmware/build/
 enclosure/exports/*.stl
 **/__pycache__/
 firmware/test/build/
+host/config.toml

@@ -16,6 +16,7 @@ from PIL import Image
 from matrixd.celebrations import Celebration, Opponent, ScoreWatch
 from matrixd.dnd import draw_sign
 from matrixd.providers.nfl import team_abbr
+from matrixd.providers.weather import has_location
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
 from matrixd.screens.local_ai import LocalAi
@@ -34,14 +35,16 @@ from matrixd.screens.nfl_live import (
 )
 from matrixd.screens.nfl_next import PAGE_SECONDS as NFL_PAGE_SECONDS
 from matrixd.screens.nfl_next import NflNext, favorite_color, has_color, team_color
+from matrixd.screens.sky import Sky
 from matrixd.screens.vitals import PAGE_SECONDS, Vitals
 
-DEFAULT_SCREENS = ("clock", "vitals", "local_ai", "nfl_next", "nfl_slate")
+DEFAULT_SCREENS = ("clock", "vitals", "local_ai", "sky", "nfl_next", "nfl_slate")
 # Seconds; config.example.toml [rotation.durations] overrides them.
 DEFAULT_DURATIONS = {
     "clock": 10,
     "vitals_page": PAGE_SECONDS,
     "local_ai": 8,
+    "sky": 10,
     "nfl_next_page": NFL_PAGE_SECONDS,
     "nfl_live_page": NFL_LIVE_PAGE_SECONDS,
 }
@@ -66,6 +69,8 @@ def build_entries(
     nfl_team: str = "",
     nfl_color: tuple[int, int, int] | None = None,
     fps: int | None = None,
+    lat: float = 0.0,
+    lon: float = 0.0,
 ) -> list[Entry]:
     """The entries for `names`, in order; a name with no screen is left out."""
     durations = DEFAULT_DURATIONS | durations
@@ -82,6 +87,12 @@ def build_entries(
                 Clock(team, nfl_color),
                 lambda ctx: durations["clock"],
                 optional=("nfl_schedule",) if team else (),
+            ),
+            Entry(
+                "sky",
+                Sky(lat, lon),
+                lambda ctx: durations["sky"],
+                optional=("weather",) if has_location(lat, lon) else (),
             ),
             Entry(
                 "nfl_next",

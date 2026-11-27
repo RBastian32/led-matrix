@@ -1,0 +1,68 @@
+{
+  "latitude": 45.0,
+  "longitude": 0.0,
+  "generationtime_ms": 0.08,
+  "utc_offset_seconds": 0,
+  "timezone": "GMT",
+  "timezone_abbreviation": "GMT",
+  "elevation": 120.0,
+  "current_units": {
+    "time": "iso8601",
+    "interval": "seconds",
+    "temperature_2m": "°F",
+    "weather_code": "wmo code",
+    "cloud_cover": "%",
+    "precipitation": "mm",
+    "rain": "mm",
+    "snowfall": "cm",
+    "is_day": ""
+  },
+  "current": {
+    "time": "2026-03-20T12:15",
+    "interval": 900,
+    "temperature_2m": 54.6,
+    "weather_code": 2,
+    "cloud_cover": 45,
+    "precipitation": 0.0,
+    "rain": 0.0,
+    "snowfall": 0.0,
+    "is_day": 1
+  },
+  "hourly_units": {
+    "time": "iso8601",
+    "precipitation_probability": "%"
+  },
+  "hourly": {
+    "time": [
+      "2026-03-20T10:00",
+      "2026-03-20T11:00",
+      "2026-03-20T12:00",
+      "2026-03-20T13:00",
+      "2026-03-20T14:00",
+      "2026-03-20T15:00",
+      "2026-03-20T16:00",
+      "2026-03-20T17:00",
+      "2026-03-20T18:00",
+      "2026-03-20T19:00",
+      "2026-03-20T20:00",
+      "2026-03-20T21:00",
+      "2026-03-20T22:00",
+      "2026-03-20T23:00",
+      "2026-03-21T00:00",
+      "2026-03-21T01:00"
+    ],
+    "precipitation_probability": [
+      0, 5, 10, 15, 20, 35, 50, 60, 45, 30, 20, 10, 5, 0, 0, 10
+    ]
+  },
+  "daily_units": {
+    "time": "iso8601",
+    "temperature_2m_max": "°F",
+    "temperature_2m_min": "°F"
+  },
+  "daily": {
+    "time": ["2026-03-20", "2026-03-21"],
+    "temperature_2m_max": [61.2, 58.4],
+    "temperature_2m_min": [41.8, 39.0]
+  }
+}
