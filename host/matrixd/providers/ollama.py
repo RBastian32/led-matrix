@@ -1,5 +1,6 @@
 """The models Ollama has loaded (GET /api/ps)."""
 
+import contextlib
 import http.client
 import io
 import json
@@ -15,17 +16,16 @@ DEFAULT_BASE_URL = "http://localhost:11434"
 
 
 def _cut(sock: socket.socket) -> None:
-    try:
+    with contextlib.suppress(OSError):  # already closed
         sock.shutdown(socket.SHUT_RDWR)  # wakes a read blocked in another thread
-    except OSError:
-        pass  # already closed
 
 
 def get(url: str, timeout: float) -> io.BytesIO:
     """GET url, allowing `timeout` seconds for the whole exchange.
 
     A socket timeout bounds only each wait, so a reply that trickles in would
-    never end: a timer shuts the socket down at the deadline instead.
+    never end: a timer shuts the socket down at the deadline instead. It can
+    only start once connected; connecting has the socket timeout (per address).
     """
     parts = urllib.parse.urlsplit(url)
     connection = {
@@ -79,7 +79,7 @@ class OllamaProvider(Provider):
             data = json.load(reply)
         models = data.get("models")
         if models is None:
-            models = []
+            return self.empty()
         if not isinstance(models, list):
             raise TypeError("models is not a list")
         return {
