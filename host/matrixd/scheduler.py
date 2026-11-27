@@ -135,6 +135,10 @@ class Rotation:
             (entry.live_rotation for entry in entries if entry.live_rotation), ()
         )
         self._live = self._live_entries[0].screen if self._live_entries else None
+        # The live screen's turn in the normal rotation.
+        self._live_index = next(
+            (i for i, entry in enumerate(entries) if entry.live_rotation), 0
+        )
         self._in_live_rotation = False
         self._game: dict | None = None  # identity() of the live game
         self._final: tuple[dict, float] | None = None
@@ -222,11 +226,8 @@ class Rotation:
             self._celebration = Celebration(self._waiting.pop(0), *self.size), elapsed
         celebration, start = self._celebration
         # Then a fresh turn; after a walk-off, of the final score.
-        self._index, self._since = 0, None
-        if self._final:
-            self._index = next(
-                i for i, e in enumerate(self.entries) if e.screen is self._live
-            )
+        self._index = self._live_index if self._final else 0
+        self._since = None
         return celebration.draw(elapsed - start, self._quiet(ctx.now))
 
     def _quiet(self, now: datetime) -> bool:

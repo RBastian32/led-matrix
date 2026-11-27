@@ -261,18 +261,6 @@ def test_celebration_golden(kind, at, name, golden):
     golden(Celebration(kind, 32, 16).draw(at), f"celebration_{name}")
 
 
-def test_score_that_ends_the_game_is_celebrated():
-    rotation, provider = _scoring_rotation()
-    rotation.render(0)
-    provider.game = GAME | {"state": "post", "away": {"abbr": "PHI", "score": 24}}
-    rotation.render(1)
-    assert rotation.celebrating
-    frame = rotation.render(1 + Celebration("fg", 32, 16).seconds)
-    assert not rotation.celebrating
-    final = NflLive("PHI").render_game(Context(32, 16, NOW), provider.game)
-    assert frame.tobytes() == final.tobytes()
-
-
 def test_another_favorite_gets_no_celebration():
     rotation, provider = _scoring_rotation("DAL")
     rotation.render(0)
@@ -359,8 +347,11 @@ def test_another_game_id_after_a_missing_one_is_a_first_sight():
     assert watch.update(_scored(3, 0, id="next")) == []
 
 
-@pytest.mark.parametrize(("live_id", "final_id"), [("eagles", None), (None, "eagles")])
-def test_walk_off_with_a_missing_game_id(live_id, final_id):
+@pytest.mark.parametrize(
+    ("live_id", "final_id"),
+    [("eagles", "eagles"), ("eagles", None), (None, "eagles")],
+)
+def test_score_that_ends_the_game_is_celebrated(live_id, final_id):
     rotation, provider = _scoring_rotation()
     provider.game = _scored(21, 17, id=live_id)
     rotation.render(0)

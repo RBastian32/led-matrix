@@ -79,7 +79,7 @@ class ScoreWatch:
             self._seen = False
             return []
         if self._game is None or not same_game(self._game, game):
-            self._scores, self._seen = {}, False
+            self._scores = {}  # nothing to compare: a first sight
             self._after_td.clear()
         self._game = identity(game, self._game)
         teams = {side: game.get(side) or {} for side in ("away", "home")}
