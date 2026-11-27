@@ -216,10 +216,10 @@ class Rotation:
             # The margin absorbs float error in summed frame periods.
             if elapsed - start + 1e-6 >= celebration.seconds:
                 self._celebration = None
-        if not self._celebration and self._waiting:
-            self._celebration = Celebration(self._waiting.pop(0), *self.size), elapsed
         if not self._celebration:
-            return None
+            if not self._waiting:
+                return None
+            self._celebration = Celebration(self._waiting.pop(0), *self.size), elapsed
         celebration, start = self._celebration
         self._index, self._since = 0, None  # then a fresh turn
         return celebration.draw(elapsed - start, self._quiet(ctx.now))

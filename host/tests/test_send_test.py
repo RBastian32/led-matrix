@@ -3,6 +3,7 @@ import itertools
 import pytest
 from matrixd import protocol
 from matrixd.__main__ import main, stream
+from matrixd.celebrations import KINDS
 from matrixd.patterns import PATTERNS
 from matrixd.transport import Transport
 
@@ -215,7 +216,7 @@ def test_list_ports_with_no_ports(capsys):
     assert "no serial ports" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("kind", ["td", "fg", "safety", "opponent"])
+@pytest.mark.parametrize("kind", KINDS)
 def test_panel_celebration_preview(kind, board, run, clock):
     start = clock()
     assert run("send-test", kind, "--seconds", "0.2") == 0

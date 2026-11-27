@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from matrixd.__main__ import main
+from matrixd.celebrations import KINDS
 from matrixd.showcase import Showcase
 from matrixd.sim import show_window
 from PIL import Image
@@ -238,7 +239,7 @@ def test_a_display_failure_closes_the_window(
     assert "no room for the image" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("kind", ["td", "fg", "safety", "opponent"])
+@pytest.mark.parametrize("kind", KINDS)
 def test_sim_celebration_preview(kind, run, tmp_path):
     assert (
         run("sim", "--celebration", kind, "--out", str(tmp_path), "--seconds", "0.2")

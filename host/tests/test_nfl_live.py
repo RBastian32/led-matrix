@@ -230,11 +230,7 @@ def test_score_celebration_replay(td):
     ]
     starts = {}
     for at, away, home, stale, game_id, kind in timeline:
-        game = GAME | {
-            "id": game_id,
-            "away": GAME["away"] | {"score": away},
-            "home": GAME["home"] | {"score": home},
-        }
+        game = _scored(away, home, id=game_id)
         provider.game, provider.stale = game, stale
         frame = rotation.render(at)
         assert rotation.celebrating == bool(kind)
