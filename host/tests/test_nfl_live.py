@@ -755,6 +755,7 @@ def test_another_game_against_the_same_opponent_borrows_no_abbreviation():
     [
         ((None, None), (None, "6")),
         ((None, "DAL"), (None, "6")),
+        ((None, "DAL"), (None, None)),
         ((None, None), ("21", None)),
     ],
 )
@@ -764,6 +765,90 @@ def test_a_lone_competitor_id_without_corroboration_borrows_no_team(abbrs, ids):
     rotation.render(0)
     provider.game = _identified(3, 0, abbrs=abbrs, ids=ids, id=None, kickoff=None)
     rotation.render(1)
+    assert not rotation.celebrating
+    provider.game = _identified(0, 0)
+    rotation.render(2)
+    assert not rotation.celebrating
+
+
+@pytest.mark.parametrize(
+    ("abbrs", "ids", "kickoff"),
+    [
+        ((None, "DAL"), (None, None), None),
+        ((None, None), (None, "6"), None),
+        ((None, None), ("21", None), None),
+        ((None, None), (None, None), NOW),
+    ],
+)
+@pytest.mark.parametrize("mid_score", [(0, 0), (3, 0)])
+@pytest.mark.parametrize("final_state", ["in", "post"])
+def test_an_unconfirmed_compatible_poll_preserves_the_score_baseline(
+    abbrs, ids, kickoff, mid_score, final_state
+):
+    rotation, provider = _scoring_rotation()
+    provider.game = _identified(0, 0)
+    confirmed = rotation.render(0).tobytes()
+    provider.game = _identified(
+        *mid_score, abbrs=abbrs, ids=ids, id=None, kickoff=kickoff
+    )
+    mid = rotation.render(1).tobytes()
+    assert not rotation.celebrating
+    # Team names are not restored onto the unconfirmed snapshot.
+    assert mid != confirmed
+    provider.game = _identified(3, 0, state=final_state)
+    frame = rotation.render(2)
+    assert rotation.celebrating
+    assert frame.tobytes() == Celebration("fg", 32, 16, OURS).draw(0).tobytes()
+
+
+@pytest.mark.parametrize(
+    ("stale", "mid_game"),
+    [
+        (
+            True,
+            _identified(
+                0, 0, abbrs=(None, "DAL"), ids=(None, None), id=None, kickoff=None
+            ),
+        ),
+        (
+            False,
+            _identified(
+                0, 0, abbrs=(None, "DAL"), ids=("19", "6"), id=None, kickoff=None
+            ),
+        ),
+        (
+            False,
+            _identified(
+                0,
+                0,
+                abbrs=(None, "DAL"),
+                ids=(None, None),
+                id=None,
+                kickoff=None,
+                state="pre",
+            ),
+        ),
+        (
+            False,
+            _identified(
+                0, 0, abbrs=(None, None), ids=(None, None), id=None, kickoff=None
+            ),
+        ),
+        (False, OTHER_GAME),
+    ],
+    ids=["stale", "conflicting-id", "pregame", "anonymous", "other-game"],
+)
+def test_unusable_polls_still_clear_the_score_baseline(stale, mid_game):
+    rotation, provider = _scoring_rotation()
+    provider.game = _identified(0, 0)
+    rotation.render(0)
+    provider.stale = stale
+    provider.game = mid_game
+    rotation.render(1)
+    assert not rotation.celebrating
+    provider.stale = False
+    provider.game = _identified(3, 0)
+    rotation.render(2)
     assert not rotation.celebrating
 
 

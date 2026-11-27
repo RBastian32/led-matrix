@@ -28,6 +28,7 @@ from matrixd.screens.nfl_live import (
     live_games,
     matches_featured,
     same_game,
+    shares_identity,
 )
 from matrixd.screens.nfl_next import PAGE_SECONDS as NFL_PAGE_SECONDS
 from matrixd.screens.nfl_next import NflNext, favorite_color, team_color
@@ -398,13 +399,23 @@ class Rotation:
         games = [fill_abbrs(game, self._game) for game in games]
         return replace(ctx, nfl_scoreboard=ctx.nfl_scoreboard | {"games": games})
 
+    def _has_compatible_game(self, ctx: Context) -> bool:
+        """Whether a fresh scoreboard carries an unconfirmed candidate for `_game`."""
+        return self._game is not None and any(
+            game.get("state") in ("in", "post") and shares_identity(self._game, game)
+            for game in ctx.nfl_scoreboard.get("games", [])
+        )
+
     def _celebrate(
         self, ctx: Context, game: dict | None, elapsed: float
     ) -> Image.Image | None:
         """The celebration's frame, while one is on."""
         if self._scores:
-            kinds = self._scores.update(None if ctx.nfl_scoreboard_stale else game)
-            self._waiting += [(kind, self._scores.opponent) for kind in kinds]
+            if ctx.nfl_scoreboard_stale:
+                self._scores.update(None)
+            elif game is not None or not self._has_compatible_game(ctx):
+                kinds = self._scores.update(game)
+                self._waiting += [(kind, self._scores.opponent) for kind in kinds]
             if game:
                 self._color = favorite_color(self._live.team, self._live.color, game)
         if self._celebration:

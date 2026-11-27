@@ -204,6 +204,15 @@ def matches_featured(known: dict, game: dict) -> bool:
     )
 
 
+def shares_identity(known: dict, game: dict) -> bool:
+    """Whether `game` is compatible with `known` and shares an identifying field."""
+    if not same_game(known, game):
+        return False
+    return any(
+        game.get(key) and game[key] == known.get(key) for key in _IDENTITY
+    ) or any(_shares_team(game, known, side) for side in SIDES)
+
+
 def _score(team):
     score = team.get("score")
     return "-" if score is None else str(score)
