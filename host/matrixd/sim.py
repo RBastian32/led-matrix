@@ -11,6 +11,8 @@ from pathlib import Path
 
 from PIL import Image, PngImagePlugin
 
+from matrixd import celebrations
+
 Render = Callable[[float], Image.Image]  # seconds in -> frame
 
 # A PNG text chunk that marks the frames sim wrote, and so may replace.
@@ -91,9 +93,11 @@ def show_window(
     fps: int,
     seconds: float | None,
     clock=time.monotonic,
+    animating: Callable[[], bool] | None = None,
 ) -> int:
     """Shows the frames until the window closes or `seconds` pass.
 
+    The frame rate rises to at least celebrations.FPS while animating() is true.
     Returns 1 if a frame cannot be rendered or shown.
     """
     try:
@@ -134,7 +138,8 @@ def show_window(
             return
         label.image = photo  # Tk keeps no reference of its own.
         now = clock() - start  # after the time it took to render and show
-        due = max(due + 1 / fps, now)  # a late frame is not made up
+        rate = max(fps, celebrations.FPS) if animating and animating() else fps
+        due = max(due + 1 / rate, now)  # a late frame is not made up
         wake = due if seconds is None else min(due, seconds)
         root.after(max(1, round((wake - now) * 1000)), tick)
 

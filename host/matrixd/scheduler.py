@@ -1,6 +1,7 @@
 """The screen rotation (SPEC §5.5): one screen at a time, each for its turn.
 
-The favorite’s live game temporarily replaces the normal rotation.
+The favorite’s live game temporarily replaces the normal rotation, and a score
+change in it takes over the panel for a celebration.
 """
 
 import math
@@ -10,6 +11,8 @@ from datetime import datetime
 
 from PIL import Image
 
+from matrixd import celebrations
+from matrixd.celebrations import Celebration, ScoreWatch
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
 from matrixd.screens.local_ai import LocalAi
@@ -131,6 +134,12 @@ class Rotation:
         self._in_live_rotation = False
         self._game_key: tuple | None = None
         self._final: tuple[dict, float] | None = None
+        self._scores = (
+            ScoreWatch(self._live.team)
+            if self._live and self._live.team == celebrations.TEAM
+            else None
+        )
+        self._celebration: tuple[Celebration, float] | None = None  # and its start
         # Only the providers that a screen reads are polled.
         needed = {
             name
@@ -146,6 +155,11 @@ class Rotation:
         self._frozen: tuple[Context, set[str]] | None = None  # see freeze()
         self._problems: dict[str, str] = {}  # source -> its last error logged
 
+    @property
+    def celebrating(self) -> bool:
+        """Whether the last frame was part of a celebration."""
+        return self._celebration is not None
+
     def render(self, elapsed: float) -> Image.Image:
         base, failed = self.poll(elapsed)
         live = self._live.live_game(base) if self._live else None
@@ -153,6 +167,8 @@ class Rotation:
         if bool(live) != self._in_live_rotation:
             self._in_live_rotation = bool(live)
             self._index, self._since = 0, None
+        if celebration := self._celebrate(base, live, elapsed):
+            return celebration
         entries = self._live_entries if live else self.entries
         if self._final and not live:
             base = replace(base, nfl_final=self._final[0])
@@ -179,6 +195,24 @@ class Rotation:
             self._index = (self._index + 1) % count
             self._since = None
         return base.canvas()
+
+    def _celebrate(
+        self, ctx: Context, live: dict | None, elapsed: float
+    ) -> Image.Image | None:
+        """The celebration's frame, while one is on."""
+        if self._scores:
+            # The final too: the winning score can arrive as the game ends.
+            game = live or (self._final[0] if self._final else None)
+            if kind := self._scores.update(None if ctx.nfl_scoreboard_stale else game):
+                self._celebration = Celebration(kind, *self.size), elapsed
+        if self._celebration:
+            celebration, start = self._celebration
+            # The margin absorbs float error in summed frame periods.
+            if elapsed - start + 1e-6 < celebration.seconds:
+                self._index, self._since = 0, None  # then a fresh turn
+                return celebration.draw(elapsed - start)
+            self._celebration = None
+        return None
 
     @staticmethod
     def _key(game: dict) -> tuple:

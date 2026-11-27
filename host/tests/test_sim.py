@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from matrixd.__main__ import main
 from matrixd.showcase import Showcase
+from matrixd.sim import show_window
 from PIL import Image
 
 
@@ -239,5 +240,15 @@ def test_a_display_failure_closes_the_window(
 
 @pytest.mark.parametrize("kind", ["td", "fg", "safety", "opponent"])
 def test_sim_celebration_preview(kind, run, tmp_path):
-    assert run("sim", "--celebration", kind, "--out", str(tmp_path), "--seconds", "0.2") == 0
+    assert (
+        run("sim", "--celebration", kind, "--out", str(tmp_path), "--seconds", "0.2")
+        == 0
+    )
     assert len(list(tmp_path.glob("frame_*.png"))) == 6
+
+
+def test_window_runs_at_30_fps_while_animating(fake_tk, clock):
+    frame = Showcase(32, 16).draw(0)
+    show_window(lambda _: frame, 1, 10, 1.0, clock, lambda: True)
+    [root] = fake_tk.roots
+    assert len(root.shown) == 30

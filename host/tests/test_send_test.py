@@ -2,8 +2,9 @@ import itertools
 
 import pytest
 from matrixd import protocol
-from matrixd.__main__ import main
+from matrixd.__main__ import main, stream
 from matrixd.patterns import PATTERNS
+from matrixd.transport import Transport
 
 
 @pytest.mark.parametrize("name", ["bars", "gradient", "grid"])
@@ -220,3 +221,26 @@ def test_panel_celebration_preview(kind, board, run, clock):
     assert run("send-test", kind, "--seconds", "0.2") == 0
     assert clock() - start == pytest.approx(0.2)
     assert len(board.payloads(protocol.TYPE_FRAME)) >= 1
+
+
+@pytest.mark.parametrize(("animating", "rate"), [(False, 10), (True, 30)])
+def test_stream_runs_at_30_fps_while_animating(animating, rate, board, clock):
+    link = Transport(
+        32,
+        16,
+        "auto",
+        None,
+        clock=clock,
+        list_ports=board.list_ports,
+        open_port=board.open_port,
+        log=print,
+    )
+    black = [(0, 0, 0)] * 512
+
+    def render(frame, elapsed):
+        # RGB565 keeps red in steps of 8, and an identical frame is not sent.
+        return [(frame * 8 % 256, 0, 0), *black[1:]]
+
+    stream(render, link, 10, 1, clock, clock.sleep, lambda: animating)
+    times = board.times(protocol.TYPE_FRAME)
+    assert times[1] - times[0] == pytest.approx(1 / rate)

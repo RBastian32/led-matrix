@@ -10,8 +10,9 @@ from pathlib import Path
 
 from serial.tools import list_ports as serial_list_ports
 
-from matrixd import protocol
+from matrixd import celebrations, protocol
 from matrixd.animations import ANIMATIONS, Demo
+from matrixd.celebrations import Celebration
 from matrixd.patterns import PATTERNS
 from matrixd.providers.gpu import GpuProvider
 from matrixd.providers.nfl import nfl_providers
@@ -63,15 +64,23 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="normal mode: drive the panel")
 
     sim = sub.add_parser("sim", help="no hardware: render to a window or PNGs")
-    sim.add_argument(
+    shown = sim.add_mutually_exclusive_group()
+    shown.add_argument(
         "--showcase",
         action="store_true",
         help="show the fonts, widgets and icons instead of the screen rotation",
     )
+    shown.add_argument(
+        "--celebration",
+        choices=celebrations.KINDS,
+        help="preview a score celebration instead of the screen rotation",
+    )
     sim.add_argument("--scale", type=_positive_int, default=12, help="pixel scale")
     sim.add_argument("--out", help="directory for a PNG sequence, instead of a window")
     sim.add_argument(
-        "--fps", type=_positive_int, default=10, help="frames per second (default 10)"
+        "--fps",
+        type=_positive_int,
+        help=f"frames per second (default 10; --celebration: {celebrations.FPS})",
     )
     sim.add_argument(
         "--seconds",
@@ -82,21 +91,32 @@ def build_parser() -> argparse.ArgumentParser:
     send_test = sub.add_parser("send-test", help="send a test pattern")
     send_test.add_argument(
         "pattern",
-        choices=[*PATTERNS, *ANIMATIONS, "demo", "showcase", "text"],
+        choices=[
+            *PATTERNS,
+            *ANIMATIONS,
+            "demo",
+            "showcase",
+            "text",
+            *celebrations.KINDS,
+        ],
         help="pattern or animation; demo cycles the animations, showcase the "
-        "fonts, widgets and icons; text shows MESSAGE, scrolling if it is long",
+        "fonts, widgets and icons; text shows MESSAGE, scrolling if it is long; "
+        f"{', '.join(celebrations.KINDS)} preview a score celebration",
     )
     send_test.add_argument(
         "text", nargs="?", metavar="MESSAGE", help="message for the text pattern"
     )
     send_test.add_argument(
-        "--fps", type=_positive_int, default=10, help="frames per second (default 10)"
+        "--fps",
+        type=_positive_int,
+        help=f"frames per second (default 10; celebrations: {celebrations.FPS})",
     )
     send_test.add_argument(
         "--seconds",
         type=_positive_float,
         help=f"run time (default {DEFAULT_SECONDS}; "
-        f"demo: one full cycle, {Demo.CYCLE_SECONDS}; showcase: one full cycle)",
+        f"demo: one full cycle, {Demo.CYCLE_SECONDS}; showcase: one full cycle; "
+        "celebrations: once)",
     )
     send_test.add_argument(
         "--brightness", type=_percent, help="set the brightness, 0-100 percent"
@@ -240,6 +260,9 @@ def frame_source(
     if name == "showcase":
         showcase = Showcase(width, height)
         return lambda frame, elapsed: pixels(showcase.draw(elapsed))
+    if name in celebrations.KINDS:
+        preview = Celebration(name, width, height)
+        return lambda frame, elapsed: pixels(preview.draw(elapsed % preview.seconds))
     if name in PATTERNS:
         return lambda frame, elapsed: PATTERNS[name](width, height, frame)
     if name == "demo":
@@ -249,9 +272,19 @@ def frame_source(
     return lambda frame, elapsed: animation.step()
 
 
-def stream(render, link: Transport, fps: int, seconds: float, clock, sleep) -> int:
-    """Streams render's frames for `seconds` or until Ctrl+C, then sums up."""
-    period = 1 / fps
+def stream(
+    render,
+    link: Transport,
+    fps: int,
+    seconds: float,
+    clock,
+    sleep,
+    animating=lambda: False,
+) -> int:
+    """Streams render's frames for `seconds` or until Ctrl+C, then sums up.
+
+    The frame rate rises to at least celebrations.FPS while animating() is true.
+    """
     start = next_tick = clock()
     end = next_tick + seconds
     frame = sent = 0
@@ -262,6 +295,7 @@ def stream(render, link: Transport, fps: int, seconds: float, clock, sleep) -> i
         while frame == 0 or next_tick < end - 1e-6:
             link.poll(end)
             payload = protocol.pack_frame(render(frame, next_tick - start))
+            period = 1 / (max(fps, celebrations.FPS) if animating() else fps)
             if clock() < end:  # Checked after rendering, just before the write.
                 sent += link.send_frame(payload, period)
             frame += 1
@@ -290,7 +324,12 @@ def sim_command(
     providers: dict | None,
     now,
 ) -> int:
-    if settings is None:
+    animating = None
+    if args.celebration:
+        preview = Celebration(args.celebration, width, height)
+        render = lambda elapsed: preview.draw(elapsed % preview.seconds)
+        cycle_seconds = lambda: preview.seconds
+    elif settings is None:
         showcase = Showcase(width, height)
         render, cycle_seconds = showcase.draw, lambda: showcase.cycle_seconds
     else:
@@ -306,6 +345,7 @@ def sim_command(
             ),
         )
         render = rotation.render
+        animating = lambda: rotation.celebrating
         cycle_seconds = lambda: rotation.cycle_seconds(args.fps)
         if args.out is not None:
             if rotation.providers:
@@ -317,7 +357,7 @@ def sim_command(
                 rotation.freeze()
             start = now()
     if args.out is None:
-        return show_window(render, args.scale, args.fps, args.seconds, clock)
+        return show_window(render, args.scale, args.fps, args.seconds, clock, animating)
     seconds = args.seconds or cycle_seconds()
     return write_pngs(render, args.out, args.scale, args.fps, seconds)
 
@@ -339,13 +379,22 @@ def main(
     try:
         serial_port, width, height = load_config(args.config)
         settings = None
-        if args.command == "run" or (args.command == "sim" and not args.showcase):
+        if args.command == "run" or (
+            args.command == "sim" and not (args.showcase or args.celebration)
+        ):
             settings = load_settings(args.config)
     except ValueError as error:
         print(f"matrixd: {error}", file=sys.stderr)
         return 2
     if args.command == "list-ports":
         return list_ports_command(serial_port, list_ports)
+    if args.command in ("sim", "send-test") and args.fps is None:
+        preview = (
+            args.celebration
+            if args.command == "sim"
+            else args.pattern in celebrations.KINDS
+        )
+        args.fps = celebrations.FPS if preview else DEFAULT_FPS
     if args.command == "sim":
         largest = largest_scale(width, height)
         if args.scale > largest:
@@ -378,12 +427,15 @@ def main(
             math.inf,  # until Ctrl+C
             clock,
             sleep,
+            lambda: rotation.celebrating,
         )
     if args.seconds is None:
         if args.pattern == "demo":
             args.seconds = Demo.CYCLE_SECONDS
         elif args.pattern == "showcase":
             args.seconds = Showcase(width, height).cycle_seconds
+        elif args.pattern in celebrations.KINDS:
+            args.seconds = Celebration(args.pattern, width, height).seconds
         else:
             args.seconds = DEFAULT_SECONDS
     render = frame_source(args.pattern, width, height, args.seed, args.text)

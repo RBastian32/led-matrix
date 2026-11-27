@@ -199,7 +199,9 @@ def test_score_celebration_replay(td):
     provider = SimpleNamespace(stale=False)
     provider.fetch = lambda: {"games": [provider.game]}
     entries = build_entries(["clock"], {}, 24, print, nfl_team="PHI")
-    rotation = Rotation(entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print)
+    rotation = Rotation(
+        entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print
+    )
     live = NflLive("PHI")
     timeline = [
         (0, 0, 0, False, "first", None),
@@ -229,9 +231,14 @@ def test_score_celebration_replay(td):
         if kind:
             start = starts.get(kind, at) if at == 22 else at
             starts[kind] = start
-            assert frame.tobytes() == Celebration(kind, 32, 16).draw(at - start).tobytes()
+            assert (
+                frame.tobytes() == Celebration(kind, 32, 16).draw(at - start).tobytes()
+            )
         elif not stale:
-            assert frame.tobytes() == live.render_game(Context(32, 16, NOW), game).tobytes()
+            assert (
+                frame.tobytes()
+                == live.render_game(Context(32, 16, NOW), game).tobytes()
+            )
 
 
 @pytest.mark.parametrize(
@@ -248,3 +255,31 @@ def test_celebration_golden(kind, at, name, golden):
     from matrixd.celebrations import Celebration
 
     golden(Celebration(kind, 32, 16).draw(at), f"celebration_{name}")
+
+
+def _scoring_rotation(team="PHI"):
+    provider = SimpleNamespace(stale=False, game=GAME)
+    provider.fetch = lambda: {"games": [provider.game]}
+    entries = build_entries(["clock"], {}, 24, print, nfl_team=team)
+    rotation = Rotation(
+        entries, {"nfl_scoreboard": provider}, 32, 16, lambda _: NOW, print
+    )
+    return rotation, provider
+
+
+def test_score_that_ends_the_game_is_celebrated():
+    rotation, provider = _scoring_rotation()
+    rotation.render(0)
+    provider.game = GAME | {"state": "post", "away": {"abbr": "PHI", "score": 24}}
+    rotation.render(1)
+    assert rotation.celebrating
+    rotation.render(10)
+    assert not rotation.celebrating
+
+
+def test_another_favorite_gets_no_celebration():
+    rotation, provider = _scoring_rotation("DAL")
+    rotation.render(0)
+    provider.game = GAME | {"home": {"abbr": "DAL", "score": 23}}
+    rotation.render(1)
+    assert not rotation.celebrating

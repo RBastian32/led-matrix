@@ -44,5 +44,10 @@ From `led-matrix/host`:
   `--seconds` says otherwise.
 - `uv run python -m matrixd send-test showcase`: streams the showcase to the
   panel, one full cycle by default.
+- `uv run python -m matrixd sim --celebration td` and
+  `uv run python -m matrixd send-test td`: preview a score celebration in the
+  simulator or on the panel, at 30 FPS, without a live game. The kinds are `td`,
+  `fg`, `safety` and `opponent`. The window repeats it until closed; `--out` and
+  `send-test` play it once unless `--seconds` says otherwise.
 
 Run every check with `./led-matrix/check.sh` from the sandbox root.
