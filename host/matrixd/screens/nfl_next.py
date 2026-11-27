@@ -12,7 +12,7 @@ from matrixd.screens.base import DAYS, WHITE, Context, Screen
 
 PAGE_SECONDS = 4
 _STANDINGS_HOLD_SECONDS = 2  # before and after the scroll
-_SCROLL_STEP_SECONDS = 0.2  # per pixel
+_SCROLL_STEP_SECONDS = 0.2  # per pixel, at 5 FPS or more
 _LINE_YS = (1, 10)
 _ROW_PITCH = _LINE_YS[1] - _LINE_YS[0]
 _MIN_GAP = 2  # pixels between a team and its record
@@ -80,15 +80,13 @@ def team_color(side: dict, favorite: str = "", override=None):
     """The side's colour: `override` for the favorite, else ESPN's, else the table's."""
     if override and favorite and side.get("abbr") == favorite:
         return override
-    color = side.get("color")
-    return (
-        color if color and color != WHITE else _TEAM_COLORS.get(side.get("abbr"), WHITE)
-    )
+    return side.get("color") or _TEAM_COLORS.get(side.get("abbr"), WHITE)
 
 
 def favorite_color(team: str, override, *games):
-    """team_color() of the favorite, as the first of `games` that it is in has it."""
-    side = next((s for game in games if (s := _matchup(game or {}, team)[0])), {})
+    """team_color() of the favorite, from the first of `games` with its colour."""
+    sides = (_matchup(game or {}, team)[0] for game in games)
+    side = next((s for s in sides if s.get("color")), {})
     return team_color(side | {"abbr": team}, team, override)
 
 
@@ -96,12 +94,15 @@ def game_day_color(ctx: Context, team: str, override):
     """The favorite's colour if it plays, or has played, today; else None."""
     # The date remains useful through a temporary outage and after the final.
     games = [ctx.nfl_schedule.get(key) or {} for key in ("next", "last")]
-    today = team and any(
-        kickoff.date() == ctx.now.date()
-        for game in games
-        if (kickoff := _local_kickoff(game, ctx)) is not None
-    )
-    return favorite_color(team, override, *games) if today else None
+
+    def today(game):
+        kickoff = _local_kickoff(game, ctx)
+        return kickoff is not None and kickoff.date() == ctx.now.date()
+
+    if not (team and any(map(today, games))):
+        return None
+    games.sort(key=today, reverse=True)  # today's colour before another week's
+    return favorite_color(team, override, *games)
 
 
 def _record(value):
@@ -151,10 +152,14 @@ def _row(ctx: Context, y: int, abbr: str, record: str, color) -> list[tuple]:
 
 
 class NflNext(Screen):
-    def __init__(self, team: str, page_seconds: float = PAGE_SECONDS, color=None):
+    def __init__(
+        self, team: str, page_seconds: float = PAGE_SECONDS, color=None, fps=None
+    ):
         self.team = team
         self.page_seconds = page_seconds
         self.color = color
+        # No step is shorter than a frame, so that no frame skips a pixel.
+        self.scroll_step = max(_SCROLL_STEP_SECONDS, 1 / fps if fps else 0)
 
     def _pages(self, ctx: Context):
         """(seconds, [text() arguments]) for each page or scroll step."""
@@ -219,7 +224,7 @@ class NflNext(Screen):
             yield (
                 _STANDINGS_HOLD_SECONDS
                 if offset in (0, distance)
-                else _SCROLL_STEP_SECONDS,
+                else self.scroll_step,
                 [
                     item
                     for i, row in enumerate(rows)

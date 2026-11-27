@@ -245,6 +245,7 @@ def build_rotation(
         _log,
         nfl_team=settings["nfl_team"],
         nfl_color=settings["nfl_color"],
+        fps=settings["fps"],
     )
     return Rotation(
         entries,
@@ -377,7 +378,7 @@ def sim_command(
     else:
         start = None  # the local time of the first frame
         rotation = build_rotation(
-            settings,
+            settings | {"fps": args.fps},  # sim runs at its own rate
             width,
             height,
             providers,

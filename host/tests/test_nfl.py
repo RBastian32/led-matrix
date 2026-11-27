@@ -8,12 +8,14 @@ import copy
 import io
 import itertools
 import json
+import math
 import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from matrixd.__main__ import DEFAULT_CONFIG, build_rotation, load_settings
 from matrixd.providers.base import MAX_TIMEOUT_S
 from matrixd.providers.nfl import (
     IDLE_POLL_S,
@@ -30,7 +32,7 @@ from matrixd.scheduler import Entry, Rotation, build_entries
 from matrixd.screens import nfl_next
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
-from matrixd.screens.nfl_next import NflNext, team_color
+from matrixd.screens.nfl_next import NflNext, game_day_color, team_color
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 NAMES = ("nfl_scoreboard", "nfl_schedule", "nfl_standings")
@@ -191,8 +193,8 @@ def test_scoreboard_event_with_every_field_missing(espn, providers):
         "id": None,
         "abbr": None,
         "score": None,
-        "color": WHITE,
-        "alt_color": WHITE,
+        "color": None,
+        "alt_color": None,
         "record": None,
     }
     assert game == {
@@ -228,7 +230,7 @@ def test_scoreboard_malformed_fields(espn, providers, junk):
     assert not providers["nfl_scoreboard"].stale
     game = games[-1]
     assert (game["kickoff"], game["state"], game["period"]) == (None, None, None)
-    assert game["home"]["color"] == WHITE
+    assert game["home"]["color"] is None
     assert game["home"]["abbr"] is None
     assert game["home"]["record"] is None
 
@@ -328,8 +330,8 @@ def test_standings_sorts_the_favorites_division(providers):
         "losses": 7,
         "ties": 0,
         "record": "4-7",
-        "color": WHITE,
-        "alt_color": WHITE,
+        "color": None,
+        "alt_color": None,
     }
     assert value["records"]["BUF"] == "10-1"  # every team, for opponents
 
@@ -380,7 +382,7 @@ def test_standings_malformed_fields(espn, providers, junk):
 
 
 def test_colours_seen_on_the_scoreboard_fill_in_the_others(providers):
-    assert read(providers, "nfl_schedule")["next"]["home"]["color"] == WHITE
+    assert read(providers, "nfl_schedule")["next"]["home"]["color"] is None
     read(providers, "nfl_scoreboard")
 
     sides = {
@@ -398,7 +400,7 @@ def test_colours_seen_on_the_scoreboard_fill_in_the_others(providers):
 
 def test_schedule_gives_the_favorites_colour(providers):
     teams = {t["abbr"]: t for t in read(providers, "nfl_standings")["teams"]}
-    assert teams["PHI"]["color"] == WHITE
+    assert teams["PHI"]["color"] is None
     colour = ensure_visible("06424d")
     assert read(providers, "nfl_schedule")["next"]["away"]["color"] == colour
     teams = {t["abbr"]: t for t in read(providers, "nfl_standings")["teams"]}
@@ -746,6 +748,79 @@ def test_another_favorite_gets_game_day_colours(context, team):
     colours = {c for _, c in override.getcolors()}
     assert GREEN in colours
     assert colour not in colours
+
+
+@pytest.mark.parametrize("fps", [1, 2, 3, 7, 30])
+def test_standings_scroll_1_px_per_frame_at_any_frame_rate(context, fps):
+    entry = build_entries(["nfl_next"], {}, 24, print, nfl_team="PHI", fps=fps)[0]
+    ctx = replace(context, nfl_schedule_stale=True)
+    seen = []
+    for frame in range(math.ceil(entry.seconds(ctx) * fps - 1e-6)):
+        image = entry.screen.render(replace(ctx, elapsed=frame / fps)).tobytes()
+        if not seen or image != seen[-1]:
+            seen.append(image)
+    offsets = NflNext("PHI")._pages(ctx)
+    assert len(seen) == sum(1 for _ in offsets) == 19
+
+
+def test_the_daemon_passes_its_frame_rate_to_the_standings(context):
+    settings = load_settings(DEFAULT_CONFIG) | {"fps": 2, "nfl_team": "PHI"}
+    rotation = build_rotation(settings, 32, 16, {}, lambda elapsed: START)
+    screen = next(e.screen for e in rotation.entries if e.name == "nfl_next")
+    ctx = replace(context, nfl_schedule_stale=True)
+    # 2 s still, 17 steps of one frame each, 2 s still.
+    assert screen.seconds(ctx) == pytest.approx(2 + 17 * 0.5 + 2)
+
+
+@pytest.mark.parametrize("today", ["next", "last"])
+def test_a_game_without_a_colour_does_not_hide_espns(context, today):
+    kickoff = context.nfl_schedule["next"]["kickoff"].astimezone(EASTERN)
+    colour = ensure_visible("1234d0")
+    other = "last" if today == "next" else "next"
+    schedule = {
+        today: {"kickoff": kickoff, "home": {"abbr": "DAL", "color": None}},
+        other: {
+            "kickoff": kickoff + timedelta(days=7),
+            "home": {"abbr": "DAL", "color": colour},
+        },
+    }
+    ctx = replace(context, now=kickoff, nfl_schedule=schedule)
+    assert game_day_color(ctx, "DAL", None) == colour
+
+
+def test_todays_game_gives_the_game_day_colour(context):
+    kickoff = context.nfl_schedule["next"]["kickoff"].astimezone(EASTERN)
+    todays, later = (10, 90, 200), (200, 90, 10)
+    schedule = {
+        "next": {
+            "kickoff": kickoff + timedelta(days=7),
+            "home": {"abbr": "DAL", "color": later},
+        },
+        "last": {"kickoff": kickoff, "home": {"abbr": "DAL", "color": todays}},
+    }
+    ctx = replace(context, now=kickoff, nfl_schedule=schedule)
+    assert game_day_color(ctx, "DAL", None) == todays
+
+
+def test_a_supplied_white_is_drawn_white(clock):
+    espn = FakeEspn("DAL")
+    for item in espn.data["nfl_scoreboard"]["events"]:
+        for competitor in item["competitions"][0]["competitors"]:
+            if competitor["team"]["abbreviation"] == "DAL":
+                competitor["team"]["color"] = "ffffff"
+    espn.data["nfl_schedule"]["team"].pop("color", None)
+    providers = nfl_providers("DAL", urlopen=espn, clock=clock, submit=inline)
+    read(providers, "nfl_scoreboard")
+    game = next(
+        g
+        for g in read(providers, "nfl_scoreboard")["games"]
+        if "DAL" in (g["home"]["abbr"], g["away"]["abbr"])
+    )
+    side = next(game[s] for s in ("home", "away") if game[s]["abbr"] == "DAL")
+    assert team_color(side) == WHITE
+    kickoff = game["kickoff"].astimezone(EASTERN)
+    context = Context(32, 16, kickoff, nfl_schedule={"next": game})
+    assert game_day_color(context, "DAL", None) == WHITE
 
 
 @pytest.mark.parametrize("team", ["", "OWNER_FILL_ME"])

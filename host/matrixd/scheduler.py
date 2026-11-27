@@ -58,12 +58,13 @@ def build_entries(
     *,
     nfl_team: str = "",
     nfl_color: tuple[int, int, int] | None = None,
+    fps: int | None = None,
 ) -> list[Entry]:
     """The entries for `names`, in order; a name with no screen is left out."""
     durations = DEFAULT_DURATIONS | durations
     vitals = Vitals(durations["vitals_page"])
     team = team_abbr(nfl_team)
-    nfl_next = NflNext(team, durations["nfl_next_page"], nfl_color)
+    nfl_next = NflNext(team, durations["nfl_next_page"], nfl_color, fps)
     slate = NflSlate(team, nfl_color)
     live = NflLive(team, durations["nfl_live_page"], nfl_color)
     built = {

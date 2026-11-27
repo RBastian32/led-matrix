@@ -1,8 +1,7 @@
 """NFL scores, the favorite's schedule and its division, from ESPN (SPEC §5.4).
 
 The API is unofficial and needs no key, so every field is optional here: a
-missing or malformed one is None, or white for a colour. A reply without its
-main list fails the read.
+missing or malformed one is None. A reply without its main list fails the read.
 """
 
 import json
@@ -22,7 +21,6 @@ STANDINGS_URL = f"{_SITE}/v2/sports/football/nfl/standings?level=3"
 
 LIVE_POLL_S = 30  # the scoreboard while a game is on
 IDLE_POLL_S = 15 * 60
-WHITE = (255, 255, 255)
 
 
 def _dict(value) -> dict:
@@ -161,8 +159,6 @@ class _EspnProvider(Provider):
 
     def _paint(self, team: dict) -> None:
         team.update(self._colors.get(team["abbr"], {}))
-        for key in ("color", "alt_color"):
-            team[key] = team[key] or WHITE
 
 
 class ScoreboardProvider(_EspnProvider):
@@ -187,8 +183,6 @@ class ScoreboardProvider(_EspnProvider):
                 if (abbr := side["abbr"]) and seen:
                     with self._colors_lock:
                         self._colors[abbr] = self._colors.get(abbr, {}) | seen
-                for key in ("color", "alt_color"):
-                    side[key] = side[key] or WHITE
         live = any(game["state"] == "in" for game in games)
         self.poll_interval = LIVE_POLL_S if live else IDLE_POLL_S
         return {"games": games}
@@ -296,8 +290,8 @@ class StandingsProvider(_EspnProvider):
                     "abbr": abbr,
                     **{key: _int(stats.get(key)) for key in ("wins", "losses", "ties")},
                     "record": record,
-                    "color": WHITE,
-                    "alt_color": WHITE,
+                    "color": None,
+                    "alt_color": None,
                 }
                 rows.append((_place(stats, abbr), team))
             if any(team["abbr"] == self._team for _, team in rows):
