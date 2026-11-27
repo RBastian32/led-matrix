@@ -123,10 +123,8 @@ def fill_abbrs(game: dict, known: dict) -> dict:
     )
     if not (shared and same_game(known, game)):
         return game
-    return game | {
-        side: (game.get(side) or {}) | {"abbr": _abbr(game, side) or _abbr(known, side)}
-        for side in SIDES
-    }
+    named = identity(game, known)
+    return game | {side: (game.get(side) or {}) | named[side] for side in SIDES}
 
 
 def _score(team):

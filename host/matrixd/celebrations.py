@@ -248,7 +248,7 @@ class Celebration:
         What is unknown, or too wide for the canvas, is left out.
         """
         rows = [str(value) for value in self.opponent if value is not None]
-        rows = [r for r in rows if text_width(r, _fit(canvas, r)) <= canvas.width - 2]
+        rows = [r for r in rows if text_width(r, SMALL) <= canvas.width - 2]
         pitch = NORMAL.height + 1
         top = (canvas.height - (len(rows) * pitch - 1)) // 2
         for row, label in enumerate(rows):
