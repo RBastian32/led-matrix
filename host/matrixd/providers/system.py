@@ -64,7 +64,8 @@ class SystemProvider(Provider):
         }
 
     def _net_rates(self) -> tuple[float | None, float | None]:
-        counters = self._psutil.net_io_counters(pernic=True) or {}
+        # Raw counters: psutil's nowrap=True would turn a reset into traffic.
+        counters = self._psutil.net_io_counters(pernic=True, nowrap=False) or {}
         totals = {
             name: (getattr(nic, "bytes_sent", None), getattr(nic, "bytes_recv", None))
             for name, nic in counters.items()

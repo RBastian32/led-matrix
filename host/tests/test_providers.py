@@ -48,8 +48,9 @@ class FakePsutil:
     def virtual_memory(self):
         return SimpleNamespace(**self._get("virtual_memory") or {})
 
-    def net_io_counters(self, pernic):
+    def net_io_counters(self, pernic, nowrap=True):
         assert pernic
+        assert not nowrap  # nowrap=True hides counter resets
         nics = self._get("net_io_counters") or {}
         return {name: SimpleNamespace(**nic) for name, nic in nics.items()}
 
