@@ -729,6 +729,120 @@ def test_the_takeover_uses_the_colour_an_earlier_reply_gave(espn, clock):
     assert frame.tobytes() == expected.draw(0).tobytes()
 
 
+def test_a_timed_out_poll_does_not_poison_the_colour_cache(espn, clock):
+    slow = False
+
+    def urlopen(url, timeout):
+        if slow:
+            clock.now += MAX_TIMEOUT_S + 1
+        return espn(url, timeout)
+
+    providers = nfl_providers("DAL", urlopen=urlopen, clock=clock, submit=inline)
+    item = live_event()
+    espn.data["nfl_scoreboard"] = {"events": [item]}
+    home = next(
+        c for c in item["competitions"][0]["competitors"] if c["homeAway"] == "home"
+    )
+    set_team_colour(espn, "DAL", "ffffff")
+    home["score"] = "0"
+    settings = load_settings(DEFAULT_CONFIG) | {
+        "nfl_team": "DAL",
+        "nfl_color": None,
+        "eagle": False,
+        "quiet_hours": None,
+    }
+    scoreboard = {"nfl_scoreboard": providers["nfl_scoreboard"]}
+    rotation = build_rotation(settings, 32, 16, scoreboard, lambda elapsed: START)
+    rotation.render(0)
+    assert not providers["nfl_scoreboard"].stale
+
+    # A timed-out poll supplies blue; Provider rejects it, so white stays cached.
+    set_team_colour(espn, "DAL", "1234d0")
+    slow = True
+    clock.now += LIVE_POLL_S
+    providers["nfl_scoreboard"].fetch()
+    assert providers["nfl_scoreboard"].stale
+
+    # The next valid reply omits colour and scores a touchdown: flash white.
+    slow = False
+    set_team_colour(espn, "DAL", None)
+    home["score"] = "6"
+    clock.now += 2 * LIVE_POLL_S
+    frame = rotation.render(1)
+    assert rotation.celebrating
+    assert frame.tobytes() == Celebration("td", 32, 16, WHITE).draw(0).tobytes()
+
+
+@pytest.mark.parametrize("keep_team_id", [True, False])
+def test_the_takeover_uses_cached_colour_when_abbr_and_colour_are_missing(
+    espn, clock, keep_team_id
+):
+    providers = nfl_providers("DAL", urlopen=espn, clock=clock, submit=inline)
+    item = live_event()
+    espn.data["nfl_scoreboard"] = {"events": [item]}
+    home = next(
+        c for c in item["competitions"][0]["competitors"] if c["homeAway"] == "home"
+    )
+    espn_blue = ensure_visible("153cee")
+    assert espn_blue == (21, 60, 238)
+    assert espn_blue != team_color({"abbr": "DAL"})
+    set_team_colour(espn, "DAL", "153cee")
+    home["score"] = "0"
+    settings = load_settings(DEFAULT_CONFIG) | {
+        "nfl_team": "DAL",
+        "nfl_color": None,
+        "eagle": False,
+        "quiet_hours": None,
+    }
+    scoreboard = {"nfl_scoreboard": providers["nfl_scoreboard"]}
+    rotation = build_rotation(settings, 32, 16, scoreboard, lambda elapsed: START)
+    rotation.render(0)
+
+    home["team"].pop("color", None)
+    home["team"].pop("abbreviation", None)
+    if not keep_team_id:
+        home.pop("id", None)
+        home["team"].pop("id", None)
+    home["score"] = "6"
+    clock.now += LIVE_POLL_S
+    frame = rotation.render(1)
+    assert rotation.celebrating
+    assert frame.tobytes() == Celebration("td", 32, 16, espn_blue).draw(0).tobytes()
+    if keep_team_id:
+        assert (
+            providers["nfl_scoreboard"].fetch()["games"][0]["home"]["color"]
+            == espn_blue
+        )
+
+
+def test_explicit_colours_are_not_overwritten_when_filling_missing_ones(
+    espn, providers
+):
+    first = live_event()
+    second = copy.deepcopy(first)
+    third = copy.deepcopy(first)
+    second["id"] = "401873081"
+    third["id"] = "401873082"
+
+    def set_home_colour(item, colour):
+        home = next(
+            c for c in item["competitions"][0]["competitors"] if c["homeAway"] == "home"
+        )
+        home["team"].pop("color", None)
+        if colour is not None:
+            home["team"]["color"] = colour
+
+    set_home_colour(first, "ffffff")
+    set_home_colour(second, "153cee")
+    set_home_colour(third, None)
+    games = scoreboard_games(espn, providers, first, second, third)
+    assert [game["home"]["color"] for game in games] == [
+        WHITE,
+        ensure_visible("153cee"),
+        ensure_visible("153cee"),
+    ]
+
+
 # -- screens ---------------------------------------------------------------
 
 
@@ -1355,6 +1469,56 @@ def test_the_standings_scroll_starts_over_on_a_new_turn(context):
     top = screen.render(replace(ctx, elapsed=0)).tobytes()
     screen.render(replace(ctx, elapsed=3))
     assert screen.render(replace(ctx, elapsed=0)).tobytes() == top
+
+
+@pytest.mark.parametrize(("fps", "frame_period"), [(3, 0.46), (2, 0.70)])
+def test_sustained_delay_keeps_the_turn_active_through_the_final_hold(
+    context, fps, frame_period
+):
+    ctx = replace(context, nfl_schedule_stale=True)
+
+    class StaticProvider:
+        def __init__(self, value, *, stale=False):
+            self._value = value
+            self.stale = stale
+
+        def fetch(self):
+            return copy.deepcopy(self._value)
+
+    providers = {
+        "nfl_scoreboard": StaticProvider({"games": []}, stale=True),
+        "nfl_schedule": StaticProvider(EMPTY["nfl_schedule"], stale=True),
+        "nfl_standings": StaticProvider(context.nfl_standings),
+    }
+    settings = load_settings(DEFAULT_CONFIG) | {
+        "fps": fps,
+        "nfl_team": "PHI",
+        "nfl_color": None,
+        "screens": ["nfl_next", "clock"],
+        "durations": {"clock": 2},
+    }
+    rotation = build_rotation(settings, 32, 16, providers, lambda elapsed: START)
+    clock_frame = Clock("PHI").render(replace(ctx, elapsed=0)).tobytes()
+
+    nfl_frames = []
+    switched_at = None
+    for step in range(80):
+        elapsed = step * frame_period
+        frame = rotation.render(elapsed).tobytes()
+        if frame == clock_frame:
+            switched_at = elapsed
+            break
+        nfl_frames.append(frame)
+
+    assert switched_at is not None
+    offsets = shown_offsets(ctx, nfl_frames)
+    assert_scrolls_1_px_at_a_time(offsets)
+    # Final offset 18 must be held for its hold period before switching away.
+    assert offsets.count(18) * frame_period >= 1.5
+
+    # Next rotation back to nfl_next starts cleanly at offset 0.
+    returned = rotation.render(switched_at + 2.5).tobytes()
+    assert shown_offsets(ctx, [returned]) == [0]
 
 
 @pytest.mark.parametrize("today", ["next", "last"])

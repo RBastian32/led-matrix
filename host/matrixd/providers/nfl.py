@@ -208,11 +208,12 @@ def _required_list(data, key: str) -> list:
 
 
 class _EspnProvider(Provider):
-    """colors: {abbreviation: {"color", "alt_color"}}, shared between the providers.
+    """colors: shared team-colour cache between the three ESPN providers.
 
-    Only some replies carry team colours, so each fetch() fills in the ones that
-    the scoreboard or the schedule has seen. An unknown colour has no key. A
-    team's dict is replaced, never changed: other threads read it.
+    Only some replies carry team colours, so each fetch() fills in missing ones
+    that an accepted scoreboard or schedule read has seen. Keys are
+    ("abbr", abbr), ("id", team_id), and ("id_abbr", team_id) -> abbr. A team's
+    colour dict is replaced, never changed: other threads read it.
     """
 
     poll_interval = IDLE_POLL_S
@@ -228,8 +229,47 @@ class _EspnProvider(Provider):
         with self._urlopen(url, timeout=self.timeout) as reply:
             return json.load(reply)
 
+    def _remember(
+        self,
+        abbr: str | None,
+        team_id: str | None,
+        seen: dict,
+        *,
+        overwrite: bool = True,
+    ) -> None:
+        with self._colors_lock:
+            if team_id and abbr:
+                self._colors[("id_abbr", team_id)] = abbr
+                if known_id := self._colors.get(("id", team_id)):
+                    self._colors[("abbr", abbr)] = known_id | self._colors.get(
+                        ("abbr", abbr), {}
+                    )
+            elif team_id and not abbr:
+                abbr = self._colors.get(("id_abbr", team_id))
+            if not seen:
+                return
+            for key in (("abbr", abbr), ("id", team_id)):
+                if key[1]:
+                    known = self._colors.get(key, {})
+                    self._colors[key] = (known | seen) if overwrite else (seen | known)
+
     def _paint(self, team: dict) -> None:
-        team.update(self._colors.get(team["abbr"], {}))
+        team_id = team.get("id")
+        with self._colors_lock:
+            abbr = team.get("abbr") or (
+                self._colors.get(("id_abbr", team_id)) if team_id else None
+            )
+            sources = [
+                self._colors.get(key)
+                for key in (("abbr", abbr), ("id", team_id))
+                if key[1]
+            ]
+        for cached in sources:
+            if not cached:
+                continue
+            for field, value in cached.items():
+                if team.get(field) is None:
+                    team[field] = value
 
 
 class ScoreboardProvider(_EspnProvider):
@@ -244,6 +284,10 @@ class ScoreboardProvider(_EspnProvider):
     def read(self) -> dict:
         events = _required_list(self._get(SCOREBOARD_URL), "events")
         games = [game for game in map(_game, events) if game]
+        return {"games": games}
+
+    def on_success(self, value: dict) -> None:
+        games = value["games"]
         for game in games:
             for side in (game["home"], game["away"]):
                 seen = {
@@ -251,16 +295,12 @@ class ScoreboardProvider(_EspnProvider):
                     for key in ("color", "alt_color")
                     if side[key] is not None
                 }
-                if (abbr := side["abbr"]) and seen:
-                    with self._colors_lock:
-                        self._colors[abbr] = self._colors.get(abbr, {}) | seen
+                self._remember(side["abbr"], side["id"], seen)
         live = any(game["state"] == "in" for game in games)
         self.poll_interval = LIVE_POLL_S if live else IDLE_POLL_S
-        return {"games": games}
 
     def fetch(self) -> dict:
         value = super().fetch()
-        # read() cached this reply's colours, even white, over the earlier ones.
         for game in value["games"]:
             self._paint(game["home"])
             self._paint(game["away"])
@@ -279,11 +319,16 @@ class ScheduleProvider(_EspnProvider):
     def __init__(self, team: str, colors: dict, **kwargs):
         super().__init__(colors, **kwargs)
         self._team = team
+        self._pending_team: tuple[str | None, tuple[int, int, int] | None] = (
+            None,
+            None,
+        )
 
     def empty(self) -> dict:
         return {"next": None, "last": None, "bye_week": None, "record": None}
 
     def read(self) -> dict:
+        self._pending_team = (None, None)
         if not self._team:
             return self.empty()
         data = self._get(SCHEDULE_URL.format(team=self._team))
@@ -301,16 +346,20 @@ class ScheduleProvider(_EspnProvider):
                 if _dict(status.get("type")).get("completed") is not False:
                     played.append(game)
         team = _dict(data.get("team"))
-        if color := _colour(team.get("color")):
-            with self._colors_lock:
-                known = self._colors.get(self._team, {})
-                self._colors[self._team] = {"color": color} | known
+        self._pending_team = (_text(team.get("id")), _colour(team.get("color")))
         return {
             "next": _scheduled_game(upcoming, min),
             "last": _scheduled_game(played, max),
             "bye_week": _int(data.get("byeWeek")),
             "record": _text(team.get("recordSummary")),
         }
+
+    def on_success(self, value: dict) -> None:
+        team_id, color = self._pending_team
+        self._pending_team = (None, None)
+        if self._team:
+            seen = {"color": color} if color else {}
+            self._remember(self._team, team_id, seen, overwrite=False)
 
     def fetch(self) -> dict:
         value = super().fetch()

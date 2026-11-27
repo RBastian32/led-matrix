@@ -72,6 +72,9 @@ class Provider:
         """The value to report once a read has failed: by default the cache."""
         return last_good
 
+    def on_success(self, value: dict) -> None:
+        """Called under the lock just before a read is accepted as the new value."""
+
     @property
     def stale(self) -> bool:
         """True until a read succeeds, and again after one fails."""
@@ -115,6 +118,7 @@ class Provider:
             elif value is None or now - started > self.timeout:
                 self._fail(now)
             else:
+                self.on_success(value)
                 self._value = value
                 self._stale = False
                 self._backoff = self.retry_interval

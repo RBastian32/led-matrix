@@ -228,6 +228,7 @@ class NflNext(Screen):
         # No step is shorter than a frame, so that frames on time show each one.
         self.scroll_step = max(_SCROLL_STEP_SECONDS, 1 / fps if fps else 0)
         self._drawn: tuple[int, float] | None = None  # the last page and when
+        self._shift = 0.0  # delay added by slow frames during the current turn
 
     def _pages(self, ctx: Context):
         """(seconds, [text() arguments]) for each page or scroll step."""
@@ -387,19 +388,26 @@ class NflNext(Screen):
         return next(self._pages(ctx), None) is not None
 
     def seconds(self, ctx: Context) -> float:
-        return sum(duration for duration, _ in self._pages(ctx))
+        total = sum(duration for duration, _ in self._pages(ctx))
+        if self._drawn and ctx.elapsed >= self._drawn[1]:
+            total += self._shift
+        return total
 
     def render(self, ctx: Context) -> Image.Image:
         canvas = ctx.canvas()
         pages = list(self._pages(ctx))
         ends = list(accumulate(duration for duration, _ in pages))
-        index = bisect_right(ends, ctx.elapsed + 1e-6)  # len(pages) once over
+        if not self._drawn or ctx.elapsed < self._drawn[1]:
+            self._shift = 0.0
+        index = bisect_right(ends, ctx.elapsed - self._shift + 1e-6)
         # A frame early or late must not skip a scroll step: while the frames
-        # keep coming, go on by one page at most. The holds absorb the delay.
+        # keep coming, go on by one page at most and push the schedule back so
+        # the remaining steps and final hold still play in full.
         if self._drawn:
             last, at = self._drawn
-            if 0 <= ctx.elapsed - at < _STANDINGS_HOLD_SECONDS:
-                index = min(index, last + 1)
+            if 0 <= ctx.elapsed - at < _STANDINGS_HOLD_SECONDS and index > last + 1:
+                index = last + 1
+                self._shift = ctx.elapsed - (ends[index] - pages[index][0] / 2)
         self._drawn = index, ctx.elapsed
         if index < len(pages):
             for item in pages[index][1]:
