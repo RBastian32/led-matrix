@@ -167,8 +167,11 @@ def test_failure_is_stale_and_never_raises(clock, build, after_failure):
     assert not provider.stale
 
 
-@pytest.mark.parametrize(("build", "after_failure"), SOURCES)
-def test_failures_back_off_exponentially_up_to_the_limit(clock, build, after_failure):
+BUILDERS = [system_source, gpu_source, ollama_source]
+
+
+@pytest.mark.parametrize("build", BUILDERS)
+def test_failures_back_off_exponentially_up_to_the_limit(clock, build):
     jobs = []
 
     def submit(job):
@@ -220,8 +223,8 @@ def test_hung_read_times_out_and_its_late_result_is_dropped(
     assert provider.fetch() == after_failure(good)
 
 
-@pytest.mark.parametrize(("build", "after_failure"), SOURCES)
-def test_read_that_returns_too_late_is_a_failure(clock, build, after_failure):
+@pytest.mark.parametrize("build", BUILDERS)
+def test_read_that_returns_too_late_is_a_failure(clock, build):
     def slow(job):
         clock.now += MAX_TIMEOUT_S + 1
         job()
@@ -231,8 +234,8 @@ def test_read_that_returns_too_late_is_a_failure(clock, build, after_failure):
     assert provider.stale
 
 
-@pytest.mark.parametrize(("build", "after_failure"), SOURCES)
-def test_waits_for_the_poll_interval(clock, build, after_failure):
+@pytest.mark.parametrize("build", BUILDERS)
+def test_waits_for_the_poll_interval(clock, build):
     jobs = []
     provider, _ = build(clock, jobs.append)
     provider.fetch()
@@ -245,6 +248,13 @@ def test_waits_for_the_poll_interval(clock, build, after_failure):
     assert len(jobs) == 1
 
 
+@pytest.mark.parametrize("build", BUILDERS)
+def test_every_key_is_there_before_the_first_read(clock, build):
+    empty = build(clock, lambda job: None)[0].fetch()
+    assert empty.keys() == build(clock)[0].fetch().keys()
+    assert not any(empty.values())
+
+
 # -- base -------------------------------------------------------------------
 
 
@@ -254,7 +264,7 @@ class Scripted(Provider):
         self.read = read
 
 
-def test_slow_read_does_not_block_the_caller():
+def test_slow_read_does_not_block_the_caller(clock):
     release, finished = threading.Event(), threading.Event()
     threads = []
 
@@ -264,18 +274,18 @@ def test_slow_read_does_not_block_the_caller():
         finished.set()
         return {"value": len(threads)}
 
-    now = [0.0]
-    provider = Scripted(read, clock=lambda: now[0])
+    provider = Scripted(read, clock=clock)
     assert provider.fetch() == {}  # returns while the read still waits
     assert not finished.is_set()
     release.set()
     assert finished.wait(5)
-    while provider.stale:
-        pass
+    stored = threading.Event()
+    provider._submit(stored.set)  # runs after the read's job has finished
+    assert stored.wait(5)
     assert provider.fetch() == {"value": 1}
 
     finished.clear()
-    now[0] += provider.poll_interval
+    clock.now += provider.poll_interval
     provider.fetch()
     assert finished.wait(5)
     # psutil keeps its CPU sample per thread, so every read uses the same one.
@@ -483,8 +493,6 @@ def test_ollama_bad_reply_is_a_failure(clock, body):
 
 
 def test_ollama_unreachable_reports_no_models(clock):
-    provider, fake = ollama_source(clock, submit=lambda job: None)
-    assert provider.fetch() == {"models": []}  # nothing read yet
     provider, fake = ollama_source(clock)
     fake.error = urllib.error.URLError("connection refused")
     assert provider.fetch() == {"models": []}

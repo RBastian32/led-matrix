@@ -25,8 +25,11 @@ class OllamaProvider(Provider):
         self._url = f"{base_url.rstrip('/')}/api/ps"
         self._urlopen = urlopen
 
-    def on_failure(self, last_good: dict) -> dict:
+    def empty(self) -> dict:
         return {"models": []}
+
+    def on_failure(self, last_good: dict) -> dict:
+        return self.empty()
 
     def read(self) -> dict:
         with self._urlopen(self._url, timeout=self.timeout) as reply:

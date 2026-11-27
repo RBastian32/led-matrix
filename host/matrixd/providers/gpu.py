@@ -14,8 +14,9 @@ def _load_nvml():
 
 
 class GpuProvider(Provider):
-    """fetch() keys: status ("ok" or NO_GPU), util_percent, vram_used,
-    vram_total (bytes), temp_c, power_w. A reading is None when unknown.
+    """fetch() keys: status ("ok", NO_GPU, or None before the first read),
+    util_percent, vram_used, vram_total (bytes), temp_c, power_w. A reading is
+    None when unknown.
     Only the first GPU is read.
     """
 
@@ -23,6 +24,9 @@ class GpuProvider(Provider):
         super().__init__(**kwargs)
         self._load = load
         self._nvml = None  # set while NVML is initialised
+
+    def empty(self) -> dict:
+        return {"status": None, **dict.fromkeys(_FIELDS)}
 
     def read(self) -> dict:
         nvml = self._nvml
@@ -54,16 +58,16 @@ class GpuProvider(Provider):
         use = ask(nvml.nvmlDeviceGetUtilizationRates)
         memory = ask(nvml.nvmlDeviceGetMemoryInfo)
         milliwatts = ask(nvml.nvmlDeviceGetPowerUsage)
-        values = (
-            getattr(use, "gpu", None),
-            getattr(memory, "used", None),
-            getattr(memory, "total", None),
-            ask(nvml.nvmlDeviceGetTemperature, nvml.NVML_TEMPERATURE_GPU),
-            None if milliwatts is None else milliwatts / 1000,
-        )
-        if all(value is None for value in values):
+        values = {
+            "util_percent": getattr(use, "gpu", None),
+            "vram_used": getattr(memory, "used", None),
+            "vram_total": getattr(memory, "total", None),
+            "temp_c": ask(nvml.nvmlDeviceGetTemperature, nvml.NVML_TEMPERATURE_GPU),
+            "power_w": None if milliwatts is None else milliwatts / 1000,
+        }
+        if all(value is None for value in values.values()):
             raise RuntimeError("no GPU reading succeeded")
-        return {"status": "ok", **dict(zip(_FIELDS, values, strict=True))}
+        return {"status": "ok", **values}
 
     @staticmethod
     def _no_gpu() -> dict:

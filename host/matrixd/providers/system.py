@@ -6,6 +6,17 @@ import psutil as real_psutil
 
 from matrixd.providers.base import Provider
 
+_KEYS = (
+    "cpu_percent",
+    "cpu_max_core",
+    "ram_used",
+    "ram_total",
+    "net_up",
+    "net_down",
+    "disk_used",
+    "disk_total",
+)
+
 
 def _is_loopback(nic: str) -> bool:
     return nic == "lo" or nic.startswith(("lo0", "Loopback"))
@@ -24,7 +35,10 @@ class SystemProvider(Provider):
         # The home folder: on macOS "/" is only the sealed system volume.
         self._disk_path = disk_path or str(Path.home())
         self._sampled = False
-        self._net = None  # (time, bytes sent, bytes received)
+        self._net = None  # (time, (bytes sent, bytes received))
+
+    def empty(self) -> dict:
+        return dict.fromkeys(_KEYS)
 
     def read(self) -> dict:
         # psutil measures CPU % since the previous call on this thread, so the
@@ -57,12 +71,14 @@ class SystemProvider(Provider):
         if not nics or None in sent or None in received:
             self._net = None
             return None, None
-        previous, self._net = self._net, (self._clock(), sum(sent), sum(received))
-        if previous is None or self._net[0] <= previous[0]:
+        now, totals = self._clock(), (sum(sent), sum(received))
+        previous, self._net = self._net, (now, totals)
+        if previous is None or now <= previous[0]:
             return None, None
-        seconds = self._net[0] - previous[0]
+        then, old_totals = previous
         # A counter goes back when an interface goes away or resets.
-        return tuple(
-            max(0, new - old) / seconds
-            for new, old in zip(self._net[1:], previous[1:], strict=True)
+        up, down = (
+            max(0, new - old) / (now - then)
+            for new, old in zip(totals, old_totals, strict=True)
         )
+        return up, down
