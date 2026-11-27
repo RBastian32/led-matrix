@@ -177,7 +177,16 @@ def test_scoreboard_live_game(espn, providers):
     ),
     [
         ("nfl_live_scoreboard", "home", "DEN 46", 54, 17, "RUN", 4, "RUN +4"),
-        ("nfl_live_away_scoreboard", "away", "DEN 5", 95, 3, "INC", 0, "INC +0"),
+        (
+            "nfl_live_away_scoreboard",
+            "away",
+            "DEN 5",
+            95,
+            3,
+            "NO CATCH",
+            None,
+            "NO CATCH",
+        ),
     ],
 )
 def test_captured_live_scoreboard_reaches_the_panel(
@@ -204,6 +213,8 @@ def test_captured_live_scoreboard_reaches_the_panel(
     ctx = Context(32, 16, game["kickoff"], 10, nfl_scoreboard=scoreboard)
     frame = NflLive("PIT").render(ctx)
     expected = ctx.canvas()
+    assert text_width(label, TINY) <= ctx.width
+    assert all(char in TINY.glyphs for char in label)
     text(expected, 16, 1, yard_text, TINY, WHITE, "center")
     text(expected, 16, 9, label, TINY, WHITE, "center")
     assert frame.crop((0, 0, 32, 6)).tobytes() == expected.crop((0, 0, 32, 6)).tobytes()
@@ -211,6 +222,66 @@ def test_captured_live_scoreboard_reaches_the_panel(
         frame.crop((0, 9, 32, 16)).tobytes() == expected.crop((0, 9, 32, 16)).tobytes()
     )
     assert frame.getpixel((marker, 7)) == WHITE
+
+
+@pytest.mark.parametrize(
+    ("play_type", "stat_yards", "kind", "yards", "label"),
+    [
+        ({"text": "Pass Reception", "abbreviation": "REC"}, 0, "PASS", 0, "PASS +0"),
+        ({"text": "Rush", "abbreviation": "RUSH"}, 4, "RUN", 4, "RUN +4"),
+        ({"text": "Sack"}, -13, "SACK", -13, "SACK -13"),
+        ({"text": "Kickoff", "abbreviation": "K"}, 20, "KICKOFF", 20, "KICKOFF"),
+        ({"abbreviation": "PUNT"}, 32, "PUNT", 32, "PUNT +32"),
+        ({"abbreviation": "INT"}, "0", "TURNOVER", None, "TURNOVER"),
+        ({"text": "Fumble Recovery (Opponent)"}, 0, "TURNOVER", None, "TURNOVER"),
+        ({"text": "Fumble", "abbreviation": "FUM"}, 0, "FUMBLE", None, "FUMBLE"),
+        ({"text": "No Play"}, None, "NO PLAY", None, "NO PLAY"),
+        ({"text": "Penalty"}, None, "PENALTY", None, "PENALTY"),
+        ({"text": "Timeout"}, None, "TIMEOUT", None, "TIMEOUT"),
+    ],
+)
+def test_last_play_labels_on_the_live_panel(
+    espn, providers, play_type, stat_yards, kind, yards, label
+):
+    item = live_event(lastPlay={"type": play_type, "statYardage": stat_yards})
+    [game] = scoreboard_games(espn, providers, item)
+    assert game["last_play"] == {"kind": kind, "yards": yards}
+    ctx = Context(32, 16, game["kickoff"], 10, nfl_scoreboard={"games": [game]})
+    assert text_width(label, TINY) <= ctx.width
+    assert all(char in TINY.glyphs for char in label)
+    expected = ctx.canvas()
+    text(expected, 16, 9, label, TINY, WHITE, "center")
+    assert NflLive("PHI").render(ctx).tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize(
+    "play_type",
+    [
+        {"text": "Official Timeout", "abbreviation": "Off TO"},
+        {"text": "Official Timeout", "abbreviation": "TIMEOUT"},
+        {"text": "Timeout", "abbreviation": "Off TO"},
+        {"abbreviation": "Off TO"},
+        {"text": "End Period", "abbreviation": "EP"},
+        {"abbreviation": "XYZ"},
+    ],
+)
+@pytest.mark.parametrize("yard_text", [None, "50"])
+def test_hidden_last_play_keeps_the_field_page_only_with_other_details(
+    espn, providers, play_type, yard_text
+):
+    item = live_event(
+        possessionText=yard_text, lastPlay={"type": play_type, "statYardage": 0}
+    )
+    [game] = scoreboard_games(espn, providers, item)
+    assert game["last_play"] is None
+    ctx = Context(32, 16, game["kickoff"], 10, nfl_scoreboard={"games": [game]})
+    live = NflLive("PHI")
+    if yard_text:
+        expected = ctx.canvas()
+        text(expected, 16, 1, yard_text, TINY, WHITE, "center")
+    else:
+        expected = live.render(replace(ctx, elapsed=0))
+    assert live.render(ctx).tobytes() == expected.tobytes()
 
 
 @pytest.mark.parametrize(

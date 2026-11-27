@@ -23,11 +23,26 @@ LIVE_POLL_S = 30  # the scoreboard while a game is on
 IDLE_POLL_S = 15 * 60
 
 _PLAY_LABELS = {
-    "OFFICIAL TIMEOUT": "OFF TO",
-    "PASS INCOMPLETION": "INC",
+    "FUM": "FUMBLE",
+    "FUMBLE": "FUMBLE",
+    "FUMBLE RECOVERY (OPPONENT)": "TURNOVER",
+    "FUMBLE RECOVERY (OWN)": "FUMBLE",
+    "INC": "NO CATCH",
+    "INT": "TURNOVER",
+    "INTERCEPTION": "TURNOVER",
+    "K": "KICKOFF",
+    "KICKOFF": "KICKOFF",
+    "NO PLAY": "NO PLAY",
+    "PASS": "PASS",
+    "PASS INCOMPLETION": "NO CATCH",
+    "PASS INTERCEPTION": "TURNOVER",
     "PASS RECEPTION": "PASS",
+    "PENALTY": "PENALTY",
+    "PUNT": "PUNT",
     "REC": "PASS",
     "RUSH": "RUN",
+    "SACK": "SACK",
+    "TIMEOUT": "TIMEOUT",
 }
 
 
@@ -119,14 +134,19 @@ def _yard_text(value) -> str | None:
 def _last_play(value) -> dict | None:
     play = _dict(value)
     play_type = _dict(play.get("type"))
-    for key in ("abbreviation", "text"):
-        label = " ".join((_text(play_type.get(key)) or "").upper().split())
-        if re.fullmatch(r"[A-Z0-9]+(?:[ -][A-Z0-9]+)*", label):
-            yards = play.get("statYardage")
-            return {
-                "kind": _PLAY_LABELS.get(label, label),
-                "yards": _int(yards) if isinstance(yards, (int, str)) else None,
-            }
+    labels = [
+        " ".join((_text(play_type.get(key)) or "").upper().split())
+        for key in ("text", "abbreviation")
+    ]
+    if "OFFICIAL TIMEOUT" in labels or "OFF TO" in labels:
+        return None
+    for label in labels:
+        if kind := _PLAY_LABELS.get(label):
+            stat_yards = play.get("statYardage")
+            yards = _int(stat_yards) if isinstance(stat_yards, (int, str)) else None
+            if yards == 0 and kind in ("NO CATCH", "TURNOVER", "FUMBLE"):
+                yards = None
+            return {"kind": kind, "yards": yards}
     return None
 
 
