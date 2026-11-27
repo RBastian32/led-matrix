@@ -1,6 +1,8 @@
 """The provider base and the system, gpu and ollama providers (SPEC §5.4).
 
-Every source is a fake built from a recorded fixture: no network, no hardware.
+Every source is a fake built from a JSON fixture: no network, no hardware.
+system.json is recorded. gpu.json and ollama.json are hand-written, not captured
+from a real device or server; sbx-6ja.31 replaces them with real captures.
 """
 
 import copy
