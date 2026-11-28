@@ -48,6 +48,8 @@ class Context:
     weather_stale: bool = False
     bambu: dict = field(default_factory=dict)
     bambu_stale: bool = False
+    agent_loop: dict = field(default_factory=dict)
+    agent_loop_stale: bool = True
 
     @property
     def fresh_system(self) -> dict:

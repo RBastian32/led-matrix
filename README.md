@@ -22,6 +22,16 @@ so far are `clock`, `vitals` and `local_ai`; other names are skipped, and
 `local_ai` is skipped while Ollama has no model loaded. `brightness` is sent on
 every connect (the firmware caps it at 40 %), and `fps` sets the frame rate.
 
+Set both `[agent_loop]` paths to show Ralph and Alice in the rotation.
+`repo_path` points to the checkout containing the Beads database and
+`ralph_log_dir` points to the directory containing Ralph's `current.jsonl`.
+Relative paths are resolved from the config file's directory. The host reads
+Beads with `bd` on its PATH about every five seconds. The screen is hidden
+while Beads data is stale. It shows the active bead and review round, open
+requests for attention, and usage-limit pauses with the local reset time
+when available. A merge, return, or escalation triggers a short alert.
+One reminder repeats every ten minutes while a bead awaits attention.
+
 ## Seeing it without the board, and sending to it
 
 From `led-matrix/host`:
@@ -42,6 +52,10 @@ From `led-matrix/host`:
 - `uv run python -m matrixd send-test text "MESSAGE"`: shows the message on the
   panel, centred if it fits, otherwise scrolling. It runs for 10 s unless
   `--seconds` says otherwise.
+- `uv run python -m matrixd sim --agent-loop` cycles through every loop screen
+  and alert using sample data. To preview one, pass a name such as
+  `--agent-loop paused` or `--agent-loop merged`. Add `--out DIR --scale 1`
+  to export frames at panel resolution.
 - `uv run python -m matrixd send-test showcase`: streams the showcase to the
   panel, one full cycle by default.
 - `uv run python -m matrixd sim --celebration td` and

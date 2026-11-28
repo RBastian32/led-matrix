@@ -15,7 +15,7 @@ EXPECTED = {
     "quiet_hours": {"start": "23:00", "end": "07:30", "brightness": 8},
     "ollama": {"base_url": "http://localhost:11434", "vram_total_gb": 24},
     "bambu": {"host": "", "serial": "", "access_code": "", "port": 8883},
-    "agent_loop": {"status_path": ""},
+    "agent_loop": {"repo_path": "", "ralph_log_dir": ""},
     "countdowns": [{"label": "EXAM", "at": "2026-12-10T08:00:00-06:00"}],
     "rotation": {
         "screens": [
@@ -38,6 +38,7 @@ EXPECTED = {
             "nfl_next_page": 4,
             "nfl_live_page": 5,
             "bambu": 8,
+            "agent_loop": 8,
         },
     },
 }

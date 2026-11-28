@@ -36,7 +36,8 @@ access_code = ""             # 8-character LAN access code from the printer scre
 port = 8883                  # optional TLS port
 
 [agent_loop]
-status_path = ""
+repo_path = ""               # checkout with the Beads database
+ralph_log_dir = ""           # directory containing Ralph's current.jsonl
 
 [[countdowns]]
 label = "EXAM"
@@ -53,3 +54,4 @@ sky = 10
 nfl_next_page = 4            # seconds per NFL text page
 nfl_live_page = 5            # seconds per live score or situation page
 bambu = 8
+agent_loop = 8

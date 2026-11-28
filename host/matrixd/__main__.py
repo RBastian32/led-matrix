@@ -17,6 +17,7 @@ from matrixd.celebrations import Celebration
 from matrixd.control import ControlError, ControlServer, request_busy_toggle
 from matrixd.dnd import DoNotDisturb
 from matrixd.patterns import PATTERNS
+from matrixd.providers.agent_loop import AgentLoopProvider
 from matrixd.providers.bambu import DEFAULT_PORT as BAMBU_PORT
 from matrixd.providers.bambu import BambuProvider
 from matrixd.providers.gpu import GpuProvider
@@ -29,6 +30,7 @@ from matrixd.render.canvas import new_canvas, pixels
 from matrixd.render.color import parse_rgb
 from matrixd.render.scroll import message_marquee
 from matrixd.scheduler import DEFAULT_SCREENS, Rotation, build_entries
+from matrixd.screens.agent_loop import LOOP_SCENES, AgentLoopPreview
 from matrixd.screens.bambu import PRINTER_SCENES, BambuPreview
 from matrixd.screens.local_ai import DEFAULT_VRAM_TOTAL_GB
 from matrixd.screens.nfl_next import favorite_color
@@ -109,6 +111,13 @@ def build_parser() -> argparse.ArgumentParser:
         const="cycle",
         choices=("cycle", *PRINTER_SCENES),
         help="preview the Bambu printer screen (cycles all states by default)",
+    )
+    shown.add_argument(
+        "--agent-loop",
+        nargs="?",
+        const="cycle",
+        choices=("cycle", *LOOP_SCENES),
+        help="preview the loop screen and alerts (cycles all states by default)",
     )
     sim.add_argument("--scale", type=_positive_int, default=12, help="pixel scale")
     sim.add_argument("--out", help="directory for a PNG sequence, instead of a window")
@@ -331,6 +340,17 @@ def load_settings(path: str | Path) -> dict:
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f"bad config {path}: bad [quiet_hours]") from error
     settings["bambu"] = _bambu_settings(config.get("bambu", {}), path)
+    agent_loop = config.get("agent_loop", {})
+    if not isinstance(agent_loop, dict):
+        raise ValueError(f"bad config {path}: bad [agent_loop]")  # noqa: TRY004 - invalid config
+    paths = tuple(agent_loop.get(key, "") for key in ("repo_path", "ralph_log_dir"))
+    if any(not isinstance(value, str) for value in paths):
+        raise ValueError(f"bad config {path}: [agent_loop] paths must be strings")
+    settings["agent_loop"] = (
+        tuple(Path(path).parent / Path(value).expanduser() for value in paths)
+        if all(paths)
+        else ()
+    )
     return settings
 
 
@@ -344,6 +364,7 @@ def build_rotation(
 ) -> Rotation:
     """The rotation; providers None means the real ones."""
     lat, lon = settings.get("lat", 0.0), settings.get("lon", 0.0)
+    agent_loop = settings.get("agent_loop", ())
     if providers is None:
         providers = {
             "system": SystemProvider(),
@@ -356,6 +377,8 @@ def build_rotation(
         }
         if (bambu := settings.get("bambu", {})).get("host"):
             providers["bambu"] = BambuProvider(**bambu)
+        if agent_loop:
+            providers["agent_loop"] = AgentLoopProvider(*agent_loop)
     entries = build_entries(
         settings["screens"],
         settings["durations"],
@@ -366,6 +389,7 @@ def build_rotation(
         fps=settings["fps"],
         lat=lat,
         lon=lon,
+        agent_loop=bool(agent_loop),
     )
     return Rotation(
         entries,
@@ -522,6 +546,9 @@ def sim_command(
     elif args.printer:
         preview = BambuPreview(width, height, args.printer)
         render, cycle_seconds = preview.draw, lambda: preview.cycle_seconds
+    elif args.agent_loop:
+        preview = AgentLoopPreview(width, height, args.agent_loop)
+        render, cycle_seconds = preview.draw, lambda: preview.cycle_seconds
     elif settings is None:
         showcase = Showcase(width, height)
         render, cycle_seconds = showcase.draw, lambda: showcase.cycle_seconds
@@ -589,7 +616,7 @@ def main(
             args.command in ("run", "snake", "busy")
             or (
                 args.command == "sim"
-                and not (args.showcase or args.sky or args.printer)
+                and not (args.showcase or args.sky or args.printer or args.agent_loop)
             )
             or getattr(args, "pattern", None) in celebrations.KINDS
         ):

@@ -251,7 +251,7 @@ Each provider has `poll_interval`, `fetch() -> dict`, caching, timeouts (≤5 s)
 | `espn_nfl` | `GET https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard` | 30 s while any game is `in`, 15 min otherwise | Unofficial, no key. Parse defensively: every field access needs a default. |
 | `weather` | Open-Meteo `api.open-meteo.com/v1/forecast` (no key) | 15 min | lat/lon from config |
 | `countdowns` | config file | — | list of `{label, datetime}` |
-| `agent_loop` | JSON file at `config.agent_loop.status_path` | 2 s | See §5.6 screen 9 |
+| `agent_loop` | Read-only `bd list` in `repo_path` and Ralph's `current.jsonl` in `ralph_log_dir` | 5 s | Background poll of loop and round labels, excluding epics and state-change events. A failed or timed-out Beads read marks the provider stale. |
 | `clock` | local time | — | |
 
 ESPN fields used (all optional; guard each one):
@@ -266,8 +266,9 @@ ESPN fields used (all optional; guard each one):
 - **Takeovers** (highest priority wins):
   1. `matrixctl say` message: scrolls once, then the rotation resumes.
   2. **Favorite team score change**: celebration animation, inferred from score delta 6/7/8, 3, 2: a team-color flashing border + "TD!" (or the eagle), a kick through the goalposts + "GOOD!", or an end-zone tackle + "SAFETY +2". Then the live screen. An opponent score shows its abbreviation and new score on a red pulse, or after a sad eagle.
-  3. **Live NFL game**. The configured favorite's live game gets the `nfl_live 20s → clock 5s → vitals 5s` rotation. When the favorite has no live game, the closest live score gets the live turn. Scores by either team in that game get a short team-colour flash labeled "TD!", "FG" or "SAFETY".
-  4. `matrixctl pin <screen>`.
+  3. **Agent loop alert**. Runs after any NFL scoring animation. The do-not-disturb sign covers both kinds of animation.
+  4. **Live NFL game**. The configured favorite's live game gets the `nfl_live 20s → clock 5s → vitals 5s` rotation, with the agent loop screen when configured. When the favorite has no live game, the closest live score gets the live turn. Scores by either team in that game get a short team-colour flash labeled "TD!", "FG" or "SAFETY" and take precedence over loop alerts.
+  5. `matrixctl pin <screen>`.
 - With a live game on the scoreboard and `nfl_slate` enabled, league scores appear between turns as long as the favorite's live takeover is inactive.
 - **Night mode**: between `quiet_hours.start`/`end`, brightness drops to `quiet_hours.brightness`, rotation is clock only, and NFL takeovers still work but without flashing.
 - Transitions: 6-frame horizontal wipe. Can be disabled in config.
@@ -284,7 +285,9 @@ ESPN fields used (all optional; guard each one):
 6. **`nfl_next`**: favorite team's next game: opponent abbreviation in their color, `in 2d 4h` countdown, kickoff local time, both records.
 7. **`weather`**: condition icon, current temperature large, high/low small, and a 12-hour precipitation-chance mini bar chart along the bottom 8 rows.
 8. **`countdowns`**: up to 3 entries, `LABEL  4d 6h`. An entry turns orange when <48 h away and red when <12 h. Good for exams and deadlines.
-9. **`agent_loop`**: status of the owner's coder/reviewer agent loop, read from a JSON file the loop writes: `{"task": str, "iteration": int, "phase": "coding"|"reviewing"|"done"|"failed", "last_verdict": str, "tests_passed": int, "tests_total": int, "updated": iso8601}`. Shows the phase as a colored pill, the iteration count, and a tests passed/total bar. Hidden if the file is missing or older than 30 min.
+9. **`agent_loop`**: Ralph types when coding or on a returned bead. Alice, wearing glasses, reads when reviewing. The short bead ID and round appear between them. At idle both sleep with Zs. If nothing is being worked on and a bead needs attention (`loop:escalated` or `loop:accept`), its ID appears with `!`. Ralph sleeps beside `PAUSED` when the Claude or Codex session log reports a usage limit, with the local reset time if available. The pause clears at reset or when a newer session makes progress. The screen is in the rotation whenever configured and fresh.
+
+   Four-second alerts interrupt the rotation. A merge plays a party and then a needs-you notice. A returned bead shows Ralph's reaction. Escalated beads flash a notice with their ID. One needs-you notice repeats every ten minutes while any bead still needs attention. Existing states at startup only enter the reminder schedule.
 10. **`focus`**: Pomodoro started by `matrixctl timer 25m`. Shows a large countdown with a shrinking ring/border and flashes when done.
 11. **`ticker`**: `matrixctl say "..."` messages and notable events ("GPU 85°C!") as a smooth 1-px/frame marquee at 30 FPS.
 
@@ -312,7 +315,8 @@ brightness = 8
 base_url = "http://localhost:11434"
 
 [agent_loop]
-status_path = ""
+repo_path = ""
+ralph_log_dir = ""
 
 [[countdowns]]
 label = "EXAM"

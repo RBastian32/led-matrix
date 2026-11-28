@@ -17,6 +17,7 @@ from matrixd.celebrations import Celebration, Opponent, ScoreWatch
 from matrixd.dnd import draw_sign
 from matrixd.providers.nfl import team_abbr
 from matrixd.providers.weather import has_location
+from matrixd.screens.agent_loop import AgentLoopAlerts, AgentLoopScreen
 from matrixd.screens.bambu import BambuScreen
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
@@ -47,6 +48,7 @@ DEFAULT_SCREENS = (
     "nfl_next",
     "nfl_slate",
     "bambu",
+    "agent_loop",
 )
 # Seconds; config.example.toml [rotation.durations] overrides them.
 DEFAULT_DURATIONS = {
@@ -57,6 +59,7 @@ DEFAULT_DURATIONS = {
     "nfl_next_page": NFL_PAGE_SECONDS,
     "nfl_live_page": NFL_LIVE_PAGE_SECONDS,
     "bambu": 8,
+    "agent_loop": 8,
 }
 
 
@@ -81,6 +84,7 @@ def build_entries(
     fps: int | None = None,
     lat: float = 0.0,
     lon: float = 0.0,
+    agent_loop: bool = False,
 ) -> list[Entry]:
     """The entries for `names`, in order; a name with no screen is left out."""
     durations = DEFAULT_DURATIONS | durations
@@ -131,8 +135,15 @@ def build_entries(
                 lambda ctx: durations["bambu"],
                 optional=("bambu",),
             ),
+            Entry(
+                "agent_loop",
+                AgentLoopScreen(),
+                lambda ctx: durations["agent_loop"],
+                needs=("agent_loop",),
+            ),
         )
     }
+    loop_turns = (built["agent_loop"],) if agent_loop else ()
     if team:
         score = Entry("nfl_live", live, live.live_seconds, optional=("nfl_scoreboard",))
         built["nfl_live"] = replace(
@@ -142,15 +153,22 @@ def build_entries(
                 score,
                 replace(built["clock"], seconds=lambda ctx: 5),
                 replace(built["vitals"], seconds=lambda ctx: 5),
+                *loop_turns,
             ),
         )
     names = list(names)
+    if agent_loop and "agent_loop" not in names:
+        names.append("agent_loop")
     if team and "nfl_live" not in names:
         names.append("nfl_live")
     for name in names:
         if name not in built:
             log(f"skipping screen {name!r}: not built yet")
-    return [built[name] for name in names if name in built]
+    return [
+        built[name]
+        for name in names
+        if name in built and (name != "agent_loop" or agent_loop)
+    ]
 
 
 class Rotation:
@@ -215,6 +233,9 @@ class Rotation:
             for name in (*entry.needs, *entry.optional)
         }
         self.providers = {n: p for n, p in providers.items() if n in needed}
+        self._loop_alerts = (
+            AgentLoopAlerts() if "agent_loop" in self.providers else None
+        )
         self.size = (width, height)
         self._now = now
         self._log = log
@@ -236,8 +257,22 @@ class Rotation:
 
     def render(self, elapsed: float) -> Image.Image:
         kind = self.sign()
-        image = self._render_rotation(elapsed)
+        base, failed = self.poll(elapsed)
+        image = self._render_rotation(base, failed, elapsed)
+        alert = (
+            self._loop_alerts.render(
+                base,
+                elapsed,
+                covered=kind is not None or self.celebrating,
+                steady=self._quiet(base.now),
+            )
+            if self._loop_alerts is not None
+            else None
+        )
         if kind is None:
+            if alert is not None:
+                self._animated = True
+                return alert
             return image
         # The games were still followed, so nothing from behind the sign is news
         # when it goes; drop what they started, and begin a fresh turn after it.
@@ -248,9 +283,10 @@ class Rotation:
         self._animated = False  # the sign is steady
         return draw_sign(kind, *self.size)
 
-    def _render_rotation(self, elapsed: float) -> Image.Image:
+    def _render_rotation(
+        self, base: Context, failed: set[str], elapsed: float
+    ) -> Image.Image:
         self._animated = False
-        base, failed = self.poll(elapsed)
         if self._game:
             base = self._named(base)
         live = self._live.live_game(base) if self._live else None
