@@ -77,8 +77,8 @@ def _bead_text(canvas, bead, *, notice=False):
 
 def _paused(canvas, pause, now, beat):
     _character(canvas, 1, 5, RALPH, "sleep", beat)
-    text(canvas, 1, 1, "Z", TINY, RALPH)
-    _center(canvas, 1, "PAUSED", GOLD)
+    ImageDraw.Draw(canvas).line([(1, 1), (3, 1), (3, 2), (1, 4), (3, 4)], fill=RALPH)
+    text(canvas, canvas.width - 2, 1, "PAUSED", TINY, GOLD, "right")
     if pause.reset is not None:
         reset = pause.reset.astimezone(now.tzinfo)
         hour = reset.hour % 12 or 12
@@ -140,7 +140,7 @@ def draw_alert(
     else:
         color = RED if beat else GOLD
         ImageDraw.Draw(canvas).rectangle(
-            (1, 1, canvas.width - 2, canvas.height - 2), outline=color
+            (0, 0, canvas.width - 1, canvas.height - 1), outline=color
         )
         _center(canvas, 2, "NEEDS", color)
         _center(canvas, 8, bead.short_id + "!", INK)

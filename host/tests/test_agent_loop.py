@@ -314,8 +314,16 @@ def test_sim_scenes_at_panel_resolution(scene, golden):
     preview = AgentLoopPreview(32, 16, scene)
     frame = preview.draw(0)
     assert frame.size == (32, 16)
-    x1, y1, x2, y2 = frame.getbbox()
-    assert 0 < x1 < x2 < 32 and 0 < y1 < y2 < 16
+    content = frame
+    if scene == "needs-you-alert":
+        assert frame.getbbox() == (0, 0, 32, 16)
+        content = frame.crop((1, 1, 31, 15))
+    width, height = content.size
+    x1, y1, x2, y2 = content.getbbox()
+    assert 0 < x1 < x2 < width and 0 < y1 < y2 < height
+    if scene in {"paused", "paused-no-time"}:
+        assert frame.crop((0, 5, 8, 6)).getbbox() is None  # Gap above Ralph's hair.
+        assert frame.crop((4, 1, 8, 5)).getbbox() is None  # Gap beside PAUSED.
     golden(frame, f"agent_loop_{scene}")
     if scene in {
         "idle",
