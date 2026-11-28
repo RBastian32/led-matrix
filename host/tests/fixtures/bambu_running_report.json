@@ -1,0 +1,8 @@
+{
+  "print": {
+    "command": "push_status",
+    "gcode_state": "RUNNING",
+    "mc_percent": 45,
+    "mc_remaining_time": 120
+  }
+}

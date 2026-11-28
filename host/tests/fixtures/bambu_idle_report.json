@@ -1,0 +1,9 @@
+{
+  "print": {
+    "command": "push_status",
+    "gcode_state": "IDLE",
+    "mc_percent": 0,
+    "mc_remaining_time": 0,
+    "nozzle_temper": 25.0
+  }
+}

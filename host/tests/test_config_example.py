@@ -14,6 +14,7 @@ EXPECTED = {
     "weather": {"url": "https://api.open-meteo.com/v1/forecast"},
     "quiet_hours": {"start": "23:00", "end": "07:30", "brightness": 8},
     "ollama": {"base_url": "http://localhost:11434", "vram_total_gb": 24},
+    "bambu": {"host": "", "serial": "", "access_code": "", "port": 8883},
     "agent_loop": {"status_path": ""},
     "countdowns": [{"label": "EXAM", "at": "2026-12-10T08:00:00-06:00"}],
     "rotation": {
@@ -27,6 +28,7 @@ EXPECTED = {
             "nfl_next",
             "nfl_slate",
             "agent_loop",
+            "bambu",
         ],
         "durations": {
             "clock": 10,
@@ -35,6 +37,7 @@ EXPECTED = {
             "sky": 10,
             "nfl_next_page": 4,
             "nfl_live_page": 5,
+            "bambu": 8,
         },
     },
 }

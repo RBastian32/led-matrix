@@ -29,6 +29,12 @@ brightness = 8
 base_url = "http://localhost:11434"
 vram_total_gb = 24           # for the VRAM bar on a computer without NVML
 
+[bambu]                      # optional: leave host, serial and access_code empty to disable
+host = ""                    # printer LAN IP, e.g. "192.168.1.50"
+serial = ""                  # printer serial number
+access_code = ""             # 8-character LAN access code from the printer screen
+port = 8883                  # optional TLS port
+
 [agent_loop]
 status_path = ""
 
@@ -37,7 +43,7 @@ label = "EXAM"
 at = "2026-12-10T08:00:00-06:00"
 
 [rotation]
-screens = ["clock", "vitals", "local_ai", "sky", "weather", "countdowns", "nfl_next", "nfl_slate", "agent_loop"]
+screens = ["clock", "vitals", "local_ai", "sky", "weather", "countdowns", "nfl_next", "nfl_slate", "agent_loop", "bambu"]
 
 [rotation.durations]         # seconds
 clock = 10
@@ -46,3 +52,4 @@ local_ai = 8
 sky = 10
 nfl_next_page = 4            # seconds per NFL text page
 nfl_live_page = 5            # seconds per live score or situation page
+bambu = 8

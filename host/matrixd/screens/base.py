@@ -46,6 +46,8 @@ class Context:
     nfl_featured: dict | None = None
     weather: dict = field(default_factory=dict)
     weather_stale: bool = False
+    bambu: dict = field(default_factory=dict)
+    bambu_stale: bool = False
 
     @property
     def fresh_system(self) -> dict:
@@ -61,6 +63,11 @@ class Context:
     def fresh_weather(self) -> dict:
         """The weather readings, or nothing if they are stale."""
         return {} if self.weather_stale else self.weather
+
+    @property
+    def fresh_bambu(self) -> dict:
+        """The printer readings, or nothing if they are stale."""
+        return {} if self.bambu_stale else self.bambu
 
     @property
     def models(self) -> list[dict]:

@@ -17,6 +17,7 @@ from matrixd.celebrations import Celebration, Opponent, ScoreWatch
 from matrixd.dnd import draw_sign
 from matrixd.providers.nfl import team_abbr
 from matrixd.providers.weather import has_location
+from matrixd.screens.bambu import BambuScreen
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
 from matrixd.screens.local_ai import LocalAi
@@ -38,7 +39,7 @@ from matrixd.screens.nfl_next import NflNext, favorite_color, has_color, team_co
 from matrixd.screens.sky import Sky
 from matrixd.screens.vitals import PAGE_SECONDS, Vitals
 
-DEFAULT_SCREENS = ("clock", "vitals", "local_ai", "sky", "nfl_next", "nfl_slate")
+DEFAULT_SCREENS = ("clock", "vitals", "local_ai", "sky", "nfl_next", "nfl_slate", "bambu")
 # Seconds; config.example.toml [rotation.durations] overrides them.
 DEFAULT_DURATIONS = {
     "clock": 10,
@@ -47,6 +48,7 @@ DEFAULT_DURATIONS = {
     "sky": 10,
     "nfl_next_page": NFL_PAGE_SECONDS,
     "nfl_live_page": NFL_LIVE_PAGE_SECONDS,
+    "bambu": 8,
 }
 
 
@@ -114,6 +116,9 @@ def build_entries(
                 LocalAi(vram_total_gb),
                 lambda ctx: durations["local_ai"],
                 ("gpu", "ollama"),
+            ),
+            Entry(
+                "bambu", BambuScreen(), lambda ctx: durations["bambu"], optional=("bambu",)
             ),
         )
     }

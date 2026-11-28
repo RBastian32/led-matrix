@@ -17,6 +17,8 @@ from matrixd.celebrations import Celebration
 from matrixd.control import ControlError, ControlServer, request_busy_toggle
 from matrixd.dnd import DoNotDisturb
 from matrixd.patterns import PATTERNS
+from matrixd.providers.bambu import DEFAULT_PORT as BAMBU_PORT
+from matrixd.providers.bambu import BambuProvider
 from matrixd.providers.gpu import GpuProvider
 from matrixd.providers.in_use import in_use_provider
 from matrixd.providers.nfl import nfl_providers, team_abbr
@@ -27,6 +29,7 @@ from matrixd.render.canvas import new_canvas, pixels
 from matrixd.render.color import parse_rgb
 from matrixd.render.scroll import message_marquee
 from matrixd.scheduler import DEFAULT_SCREENS, Rotation, build_entries
+from matrixd.screens.bambu import PRINTER_SCENES, BambuPreview
 from matrixd.screens.local_ai import DEFAULT_VRAM_TOTAL_GB
 from matrixd.screens.nfl_next import favorite_color
 from matrixd.screens.sky import SKY_SCENES, SkyPreview
@@ -99,6 +102,13 @@ def build_parser() -> argparse.ArgumentParser:
         const="cycle",
         choices=("cycle", *SKY_SCENES),
         help="preview the sky screen (cycles all scenes by default, or pick one)",
+    )
+    shown.add_argument(
+        "--printer",
+        nargs="?",
+        const="cycle",
+        choices=("cycle", *PRINTER_SCENES),
+        help="preview the Bambu printer screen (cycles all states by default)",
     )
     sim.add_argument("--scale", type=_positive_int, default=12, help="pixel scale")
     sim.add_argument("--out", help="directory for a PNG sequence, instead of a window")
@@ -224,6 +234,20 @@ def _example_weather_url() -> str:
         return tomllib.load(f)["weather"]["url"]
 
 
+def _bambu_settings(table, path: str | Path) -> dict:
+    if not isinstance(table, dict):
+        raise ValueError(f"bad config {path}: bad [bambu]")
+    credentials = {key: table.get(key, "") for key in ("host", "serial", "access_code")}
+    if any(not isinstance(value, str) for value in credentials.values()):
+        raise ValueError(f"bad config {path}: [bambu] host, serial and access_code must be strings")
+    if any(credentials.values()) and not all(credentials.values()):
+        raise ValueError(f"bad config {path}: [bambu] requires host, serial and access_code together")
+    port = table.get("port", BAMBU_PORT)
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError(f"bad config {path}: [bambu] port must be an integer from 1 to 65535")
+    return credentials | {"port": port}
+
+
 def load_settings(path: str | Path) -> dict:
     """What run, sim, snake and busy need besides load_config.
 
@@ -300,6 +324,7 @@ def load_settings(path: str | Path) -> dict:
         settings["quiet_hours"] = _quiet_hours(config.get("quiet_hours"))
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f"bad config {path}: bad [quiet_hours]") from error
+    settings["bambu"] = _bambu_settings(config.get("bambu", {}), path)
     return settings
 
 
@@ -323,6 +348,8 @@ def build_rotation(
             ),
             **nfl_providers(settings["nfl_team"]),
         }
+        if (bambu := settings.get("bambu", {})).get("host"):
+            providers["bambu"] = BambuProvider(**bambu)
     entries = build_entries(
         settings["screens"],
         settings["durations"],
@@ -475,6 +502,7 @@ def sim_command(
     now,
 ) -> int:
     animating = lambda: False
+    rotation = None
     if args.celebration:
         color = preview_color(settings)
         preview = celebrations.preview(
@@ -484,6 +512,9 @@ def sim_command(
         cycle_seconds = lambda: preview.seconds
     elif args.sky:
         preview = SkyPreview(width, height, args.sky)
+        render, cycle_seconds = preview.draw, lambda: preview.cycle_seconds
+    elif args.printer:
+        preview = BambuPreview(width, height, args.printer)
         render, cycle_seconds = preview.draw, lambda: preview.cycle_seconds
     elif settings is None:
         showcase = Showcase(width, height)
@@ -503,7 +534,8 @@ def sim_command(
         render = rotation.render
         animating = lambda: rotation.animating
         cycle_seconds = lambda: rotation.cycle_seconds(args.fps)
-        if args.out is not None:
+    try:
+        if rotation is not None and args.out is not None:
             if rotation.providers:
                 for wait in PRIME_SECONDS:
                     rotation.poll(0.0)
@@ -512,10 +544,14 @@ def sim_command(
                 # The cycle is sized from these readings, so render them too.
                 rotation.freeze()
             start = now()
-    if args.out is None:
-        return show_window(render, args.scale, args.fps, args.seconds, clock, animating)
-    seconds = args.seconds or cycle_seconds()
-    return write_pngs(render, args.out, args.scale, args.fps, seconds)
+        if args.out is None:
+            return show_window(render, args.scale, args.fps, args.seconds, clock, animating)
+        seconds = args.seconds or cycle_seconds()
+        return write_pngs(render, args.out, args.scale, args.fps, seconds)
+    finally:
+        if rotation is not None and providers is None:
+            if (printer := rotation.providers.get("bambu")) is not None:
+                printer.close()
 
 
 def main(
@@ -540,7 +576,10 @@ def main(
         settings = None
         if (
             args.command in ("run", "snake", "busy")
-            or (args.command == "sim" and not args.showcase and not args.sky)
+            or (
+                args.command == "sim"
+                and not (args.showcase or args.sky or args.printer)
+            )
             or getattr(args, "pattern", None) in celebrations.KINDS
         ):
             settings = load_settings(config_path)
@@ -609,6 +648,8 @@ def main(
             )
         finally:
             lent.close()
+            if providers is None and (printer := rotation.providers.get("bambu")) is not None:
+                printer.close()
     eagle = bool(settings) and settings["eagle"]
     if args.seconds is None:
         if args.pattern == "demo":
