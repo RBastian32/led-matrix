@@ -24,9 +24,11 @@ SKY_SCENES = ("sunrise", "day", "sunset", "night", "cloud", "rain", "snow")
 _J2000 = datetime(2000, 1, 1, 12, 0, tzinfo=UTC)
 
 # (sun altitude deg, zenith RGB, mid RGB, horizon RGB)
+# The panel shows channel values under about 24 as unlit, so every row needs at
+# least one channel well above that, even at night.
 _SKY_STOPS: tuple[tuple[float, Color, Color, Color], ...] = (
-    (-14.0, (2, 4, 14), (4, 8, 24), (8, 15, 36)),
-    (-6.0, (12, 14, 48), (68, 28, 76), (195, 72, 32)),
+    (-14.0, (4, 10, 56), (6, 16, 64), (10, 28, 80)),
+    (-6.0, (18, 20, 72), (68, 28, 76), (195, 72, 32)),
     (0.0, (28, 50, 126), (205, 82, 56), (255, 165, 36)),
     (6.0, (38, 108, 210), (125, 165, 225), (250, 195, 105)),
     (18.0, (22, 92, 225), (62, 152, 245), (135, 205, 255)),
@@ -411,14 +413,14 @@ def _draw_clouds(
     sunset_t = _clamp(1.0 - abs(sun_alt) / 9.0)
 
     if precip == "rain":
-        top_c = _lerp((36, 42, 58), (118, 128, 144), day_t)
-        base_c = _lerp((24, 28, 42), (82, 92, 108), day_t)
+        top_c = _lerp((60, 68, 92), (118, 128, 144), day_t)
+        base_c = _lerp((44, 52, 76), (82, 92, 108), day_t)
     elif precip == "snow":
-        top_c = _lerp((54, 62, 82), (185, 195, 210), day_t)
-        base_c = _lerp((36, 44, 62), (140, 152, 170), day_t)
+        top_c = _lerp((92, 102, 126), (185, 195, 210), day_t)
+        base_c = _lerp((70, 80, 106), (140, 152, 170), day_t)
     else:
-        top_c = _lerp((42, 50, 74), (228, 234, 244), day_t)
-        base_c = _lerp((28, 34, 52), (172, 184, 200), day_t)
+        top_c = _lerp((72, 80, 100), (228, 234, 244), day_t)
+        base_c = _lerp((52, 60, 84), (172, 184, 200), day_t)
         if sunset_t > 0:
             top_c = _lerp(top_c, (248, 168, 132), sunset_t * 0.7)
             base_c = _lerp(base_c, (190, 96, 92), sunset_t * 0.7)
@@ -496,11 +498,11 @@ def _draw_horizon(
         ground = _lerp((52, 66, 92), (165, 182, 204), day_t)
         ridge = _lerp((70, 86, 114), (205, 220, 238), day_t)
     else:
-        ground = _lerp((4, 7, 14), (16, 36, 22), day_t)
-        ridge = _lerp((7, 10, 20), (22, 48, 28), day_t)
+        ground = _lerp((6, 32, 12), (16, 36, 22), day_t)
+        ridge = _lerp((10, 48, 18), (22, 48, 28), day_t)
         if sunset_t > 0:
-            ground = _lerp(ground, (24, 14, 24), sunset_t * 0.7)
-            ridge = _lerp(ridge, (36, 20, 32), sunset_t * 0.7)
+            ground = _lerp(ground, (56, 16, 44), sunset_t * 0.7)
+            ridge = _lerp(ridge, (80, 28, 64), sunset_t * 0.7)
 
     bottom = height - 1
     for x in range(width):

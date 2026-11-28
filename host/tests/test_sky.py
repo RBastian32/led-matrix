@@ -7,14 +7,17 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 from matrixd import __main__ as cli
 from matrixd.__main__ import build_rotation, load_settings, main
+from matrixd.protocol import rgb565
 from matrixd.providers.weather import WeatherProvider
 from matrixd.scheduler import DEFAULT_SCREENS
+from matrixd.screens import sky as sky_module
 from matrixd.screens.base import Context
 from matrixd.screens.sky import (
     SKY_SCENES,
     Sky,
     SkyPreview,
     _body_xy,
+    _star_field,
     moon_position,
     sun_position,
 )
@@ -180,7 +183,7 @@ def test_day_sunrise_sunset_and_night_have_distinct_palettes():
 
     # Night sky is dark.
     nr, ng, nb = avg_rgb(night, (0, 0, 32, 13))
-    assert max(nr, ng, nb) < 60
+    assert max(nr, ng, nb) < 90
 
     # Sunrise horizon glows warm on the left (east); sunset glows warm on the right (west).
     sr_left = avg_rgb(sunrise, (0, 8, 12, 14))
@@ -287,6 +290,124 @@ def test_sun_does_not_jump_across_the_panel_at_solar_midnight(lat):
     # And minute by minute through the two hours either side.
     xs = [x_at(before + timedelta(minutes=m)) for m in range(-120, 121)]
     assert max(abs(b - a) for a, b in itertools.pairwise(xs)) < 0.5
+
+
+# -- visibility on the real panel --------------------------------------------
+
+# Channel values under this look unlit on the panel.
+VISIBLE = 24
+# GAMMA in firmware/src/config.h. The host applies no gamma, and brightness only
+# scales the LEDs' on-time, so it does not change any ratio between pixels.
+GAMMA = 2.2
+STILL_TIMES = [0.0, 0.7, 1.5, 2.9]
+
+
+def on_board(pixel):
+    """`pixel` as the firmware sees it: RGB565, expanded by bit replication."""
+    packed = rgb565(*pixel)
+    r, g, b = packed >> 11, packed >> 5 & 0x3F, packed & 0x1F
+    return r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2
+
+
+def light(pixel):
+    """Relative luminance of the LEDs after the firmware's gamma table."""
+    r, g, b = (round(255 * (v / 255) ** GAMMA) for v in on_board(pixel))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def assert_visible(frame, label):
+    for y in range(frame.height):
+        for x in range(frame.width):
+            pixel = frame.getpixel((x, y))
+            assert max(on_board(pixel)) >= VISIBLE, (label, x, y, pixel)
+
+
+@pytest.mark.parametrize("scene", SKY_SCENES)
+def test_every_preview_scene_is_visible_on_every_row(scene):
+    preview = SkyPreview(32, 16, scene)
+    for elapsed in STILL_TIMES:
+        assert_visible(preview.draw(elapsed), scene)
+
+
+@pytest.mark.parametrize("weather", [CLEAR, CLOUDY, RAINY, SNOWY])
+def test_sky_stays_visible_on_every_row_all_day(weather):
+    # Every sun altitude, including the blends between the preview scenes.
+    sky = Sky(LAT, LON)
+    midnight = DAY.replace(hour=0, minute=0)
+    for minutes in range(0, 24 * 60, 5):
+        now = midnight + timedelta(minutes=minutes)
+        assert_visible(sky.render(ctx(now=now, weather=weather)), now)
+
+
+def test_night_has_a_deep_blue_top_and_green_ground():
+    frame = Sky(LAT, LON).render(ctx(now=NIGHT_NEW_MOON, weather=CLEAR))
+    stars = {(x, y) for x, y, *_ in _star_field(32, 14)}
+
+    for x in range(32):
+        if (x, 0) not in stars:
+            r, g, b = on_board(frame.getpixel((x, 0)))
+            assert b >= 2 * VISIBLE and r < VISIBLE and g < VISIBLE
+        r, g, b = on_board(frame.getpixel((x, 15)))
+        assert g >= VISIBLE and r < VISIBLE and b < VISIBLE
+
+
+@pytest.mark.parametrize("weather", [CLEAR, CLOUDY, RAINY, SNOWY])
+@pytest.mark.parametrize("now", [NIGHT_NEW_MOON, SUNRISE, DAY, SUNSET])
+def test_hills_are_distinguishable_from_the_ground(now, weather):
+    frame = Sky(LAT, LON).render(ctx(now=now, weather=weather))
+    # x = 3 is the crest of a hill and the ground is one colour across.
+    assert light(frame.getpixel((3, 14))) >= 1.5 * light(frame.getpixel((3, 15)))
+
+
+def test_night_hills_stand_out_from_the_sky_behind_them():
+    frame = Sky(LAT, LON).render(ctx(now=NIGHT_NEW_MOON, weather=CLEAR))
+    row = [on_board(frame.getpixel((x, 14))) for x in range(32)]
+    hills = [(r, g, b) for r, g, b in row if g > b]
+    gaps = [(r, g, b) for r, g, b in row if b > g]
+    assert hills and gaps
+    assert len(hills) + len(gaps) == 32
+
+
+@pytest.mark.parametrize("elapsed", STILL_TIMES)
+def test_night_stars_keep_contrast_with_the_sky(elapsed):
+    frame = Sky(LAT, LON).render(
+        ctx(now=NIGHT_NEW_MOON, weather=CLEAR, elapsed=elapsed)
+    )
+    stars = {(x, y) for x, y, *_ in _star_field(32, 14)}
+    assert stars
+    for x, y in stars:
+        background = next(i for i in range(32) if (i, y) not in stars)
+        assert light(frame.getpixel((x, y))) >= 5 * light(
+            frame.getpixel((background, y))
+        )
+
+
+def test_night_moon_keeps_contrast_with_the_sky():
+    moon = moon_position(NIGHT_MOON, LAT, LON)
+    x, y = (round(v) for v in _body_xy(moon, 32, 14.0))
+    lit = Sky(LAT, LON).render(ctx(now=NIGHT_MOON, weather=CLEAR))
+    background = (x + 16) % 32
+    assert light(lit.getpixel((x, y))) >= 5 * light(lit.getpixel((background, y)))
+
+
+@pytest.mark.parametrize("weather", [CLOUDY, RAINY, SNOWY])
+def test_night_clouds_keep_contrast_with_the_sky(weather, monkeypatch):
+    sky = Sky(LAT, LON)
+    night = ctx(now=NIGHT_NEW_MOON, weather=weather | {"cloud_cover": 100.0})
+    monkeypatch.setattr(sky_module, "_draw_precipitation", lambda *args: None)
+    cloudy = sky.render(night)
+    monkeypatch.setattr(sky_module, "_draw_clouds", lambda *args: None)
+    bare = sky.render(night)
+
+    clouds = [
+        (x, y)
+        for y in range(16)
+        for x in range(32)
+        if cloudy.getpixel((x, y)) != bare.getpixel((x, y))
+    ]
+    assert clouds
+    for xy in clouds:
+        assert light(cloudy.getpixel(xy)) >= 3 * light(bare.getpixel(xy))
 
 
 # -- rotation and config integration -----------------------------------------
