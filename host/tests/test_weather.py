@@ -325,3 +325,45 @@ def test_unaligned_precip_forecast_is_not_reported(clock, current_time, series):
     provider, _ = make_provider(clock, data=data)
     assert provider.fetch()["precip_prob_12h"] == []
     assert not provider.stale
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [f"{URL}?models=best_match", f"{URL}?models=best_match&latitude=1&"],
+)
+def test_forecast_url_merges_with_a_query_in_the_endpoint(endpoint):
+    url = forecast_url(endpoint, 41.88, -87.63)
+    assert url.startswith(f"{URL}?")
+    assert url.count("?") == 1
+    params = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    assert params["models"] == ["best_match"]
+    assert params["latitude"] == ["41.88"]  # ours replaces the endpoint's
+    assert params["longitude"] == ["-87.63"]
+
+
+@pytest.mark.parametrize(
+    ("times", "probs", "expected"),
+    [
+        # 14:00 is missing, so 15:00 stays in its own slot.
+        (["13:00", "15:00"], [10, 30], [10, None, 30]),
+        (["15:00", "13:00"], [30, 10], [10, None, 30]),
+        # A stamp with no value, and a value with no stamp.
+        (["13:00", "14:00", "15:00"], [10, 20], [10, 20]),
+        (["13:00", "14:00"], [10, 20, 30], [10, 20]),
+        (["13:00", "bad", "15:00"], [10, 20, 30], [10, None, 30]),
+        # A long gap, and a stamp off the hourly grid, which has no slot.
+        (["13:00", "23:00", "23:30"], [10, 20, 30], [10, *[None] * 9, 20]),
+    ],
+)
+def test_precip_forecast_is_aligned_by_timestamp(clock, times, probs, expected):
+    data = {
+        "current": {"time": "2026-03-20T12:15", "temperature_2m": 50},
+        "hourly": {
+            "time": [
+                stamp if stamp == "bad" else f"2026-03-20T{stamp}" for stamp in times
+            ],
+            "precipitation_probability": probs,
+        },
+    }
+    provider, _ = make_provider(clock, data=data)
+    assert provider.fetch()["precip_prob_12h"] == expected

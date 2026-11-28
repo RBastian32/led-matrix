@@ -204,6 +204,7 @@ class Rotation:
         self._log = log
         self._index = 0
         self._since: float | None = None  # when the current turn began
+        self._animated = False  # the last frame was an animated screen's
         self._frozen: tuple[Context, set[str]] | None = None  # see freeze()
         self._problems: dict[str, str] = {}  # source -> its last error logged
 
@@ -211,6 +212,11 @@ class Rotation:
     def celebrating(self) -> bool:
         """Whether the last frame was part of a celebration."""
         return self._celebration is not None or self._flash is not None
+
+    @property
+    def animating(self) -> bool:
+        """Whether the last frame calls for the animation frame rate."""
+        return self.celebrating or self._animated
 
     def render(self, elapsed: float) -> Image.Image:
         kind = self.sign()
@@ -226,6 +232,7 @@ class Rotation:
         return draw_sign(kind, *self.size)
 
     def _render_rotation(self, elapsed: float) -> Image.Image:
+        self._animated = False
         base, failed = self.poll(elapsed)
         if self._game:
             base = self._named(base)
@@ -327,6 +334,7 @@ class Rotation:
                 )
                 if image is None:
                     image = entry.screen.render(ctx)
+                    self._animated = entry.screen.animated
                 self._since = since
                 self._problems.pop(entry.name, None)
                 return image

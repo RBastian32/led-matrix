@@ -497,6 +497,78 @@ def test_sim_sky_window_preview(fake_tk, clock):
     assert [img.size for img in root.shown] == [(64, 32)] * 2
 
 
+# -- frame rate ---------------------------------------------------------------
+
+
+class TimedProvider(FakeProvider):
+    """Records when it was polled, which happens once a frame."""
+
+    def __init__(self, clock):
+        super().__init__(CLEAR)
+        self.clock = clock
+        self.times = []
+
+    def fetch(self):
+        self.times.append(self.clock())
+        return super().fetch()
+
+
+SKY_THEN_CLOCK = (
+    f"[location]\nlat = {LAT}\nlon = {LON}\n"
+    '[rotation]\nscreens = ["sky", "clock"]\n'
+    "[rotation.durations]\nsky = 1\nclock = 1\n"
+)
+
+
+def frame_gaps(times, start, end):
+    """The gaps between the frames `start` to `end` seconds after the first."""
+    inside = [t for t in times if start - 1e-6 <= t - times[0] <= end + 1e-6]
+    return [b - a for a, b in itertools.pairwise(inside)]
+
+
+def test_run_sends_a_sky_turn_at_the_animation_rate(tmp_path, board, clock):
+    weather = TimedProvider(clock)
+
+    def sleep(duration):
+        clock.sleep(duration)
+        if weather.times[-1] - weather.times[0] >= 2.5:
+            raise KeyboardInterrupt
+
+    assert (
+        main(
+            ["run", "--config", str(write_config(tmp_path, SKY_THEN_CLOCK))],
+            clock=clock,
+            sleep=sleep,
+            list_ports=board.list_ports,
+            open_port=board.open_port,
+            providers={"weather": weather},
+            now=lambda: DAY,
+        )
+        == 0
+    )
+    sky = frame_gaps(weather.times, 0.0, 0.9)
+    assert sky and sky == pytest.approx([1 / 30] * len(sky))
+    other = frame_gaps(weather.times, 1.1, 1.9)  # the clock's turn: 10 FPS again
+    assert other and other == pytest.approx([0.1] * len(other))
+
+
+def test_sim_window_shows_a_sky_turn_at_the_animation_rate(tmp_path, fake_tk, clock):
+    weather = TimedProvider(clock)
+    fake_tk.frames = 10
+    assert (
+        main(
+            ["sim", "--config", str(write_config(tmp_path, SKY_THEN_CLOCK))],
+            clock=clock,
+            sleep=clock.sleep,
+            providers={"weather": weather},
+            now=lambda: DAY,
+        )
+        == 0
+    )
+    shown = weather.times[-fake_tk.frames :]  # after the priming reads
+    assert shown[-1] - shown[0] == pytest.approx(9 / 30, abs=0.01)
+
+
 # -- host/config.toml default and fallback -----------------------------------
 
 

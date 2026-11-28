@@ -515,6 +515,8 @@ def _draw_horizon(
 class Sky(Screen):
     """Real-time animated sky for `(lat, lon)` with live weather overlays."""
 
+    animated = True
+
     def __init__(self, lat: float = 0.0, lon: float = 0.0):
         self.lat = lat
         self.lon = lon

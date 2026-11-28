@@ -501,7 +501,7 @@ def sim_command(
             ),
         )
         render = rotation.render
-        animating = lambda: rotation.celebrating
+        animating = lambda: rotation.animating
         cycle_seconds = lambda: rotation.cycle_seconds(args.fps)
         if args.out is not None:
             if rotation.providers:
@@ -604,7 +604,7 @@ def main(
                 math.inf,  # until Ctrl+C
                 clock,
                 sleep,
-                lambda: rotation.celebrating,
+                lambda: rotation.animating,
                 lent,
             )
         finally:

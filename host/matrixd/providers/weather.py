@@ -40,21 +40,28 @@ def has_location(lat, lon) -> bool:
 
 
 def forecast_url(url: str, lat: float, lon: float, units: str = "imperial") -> str:
-    """The forecast request to the endpoint `url` for `(lat, lon)` and `units`."""
+    """The forecast request to the endpoint `url` for `(lat, lon)` and `units`.
+
+    A query already in `url` is kept, except for the parameters set here.
+    """
     temp_unit = "fahrenheit" if units == "imperial" else "celsius"
-    query = urllib.parse.urlencode(
-        {
-            "latitude": lat,
-            "longitude": lon,
-            "current": _CURRENT_FIELDS,
-            "hourly": "precipitation_probability",
-            "daily": "temperature_2m_max,temperature_2m_min",
-            "forecast_days": 2,
-            "timezone": "auto",
-            "temperature_unit": temp_unit,
-        }
-    )
-    return f"{url}?{query}"
+    params = {
+        "latitude": lat,
+        "longitude": lon,
+        "current": _CURRENT_FIELDS,
+        "hourly": "precipitation_probability",
+        "daily": "temperature_2m_max,temperature_2m_min",
+        "forecast_days": 2,
+        "timezone": "auto",
+        "temperature_unit": temp_unit,
+    }
+    base, _, query = url.partition("?")
+    kept = [
+        (key, value)
+        for key, value in urllib.parse.parse_qsl(query, keep_blank_values=True)
+        if key not in params
+    ]
+    return f"{base}?{urllib.parse.urlencode([*kept, *params.items()])}"
 
 
 def wmo_condition(code: int | None) -> str | None:
@@ -116,7 +123,8 @@ def _precip_prob_12h(hourly, current_time) -> list[int | None]:
     """The 12 hours from now, or nothing if the series cannot be aligned.
 
     Each value covers the hour before its timestamp, so the first one still to
-    come is stamped after `current_time`, by an hour at most.
+    come is stamped after `current_time`, by an hour at most. The others are
+    placed by their timestamps; an hour without a value is None.
     """
     now = _local_time(current_time)
     if now is None or not isinstance(hourly, dict):
@@ -125,13 +133,17 @@ def _precip_prob_12h(hourly, current_time) -> list[int | None]:
     times = hourly.get("time")
     if not isinstance(probs, list) or not isinstance(times, list):
         return []
-    for start, stamp in enumerate(times):
-        when = _local_time(stamp)
-        if when is not None and when > now:
-            if when - now > timedelta(hours=1):
-                return []
-            return [_int(value, 0, 100) for value in probs[start : start + 12]]
-    return []
+    upcoming = {
+        when: _int(value, 0, 100)
+        for stamp, value in zip(times, probs)
+        if (when := _local_time(stamp)) is not None and when > now
+    }
+    hour = timedelta(hours=1)
+    first = min(upcoming, default=None)
+    if first is None or first - now > hour:
+        return []
+    count = min(12, (max(upcoming) - first) // hour + 1)
+    return [upcoming.get(first + index * hour) for index in range(count)]
 
 
 def _derive_condition(

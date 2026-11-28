@@ -74,6 +74,8 @@ class Context:
 class Screen:
     """A screen that is always relevant, at the ordinary priority."""
 
+    animated = False  # True: its turn runs at the animation frame rate
+
     def is_relevant(self, ctx: Context) -> bool:
         return True
 
