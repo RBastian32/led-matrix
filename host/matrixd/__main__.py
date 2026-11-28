@@ -236,15 +236,21 @@ def _example_weather_url() -> str:
 
 def _bambu_settings(table, path: str | Path) -> dict:
     if not isinstance(table, dict):
-        raise ValueError(f"bad config {path}: bad [bambu]")
+        raise ValueError(f"bad config {path}: bad [bambu]")  # noqa: TRY004 - invalid config
     credentials = {key: table.get(key, "") for key in ("host", "serial", "access_code")}
     if any(not isinstance(value, str) for value in credentials.values()):
-        raise ValueError(f"bad config {path}: [bambu] host, serial and access_code must be strings")
+        raise ValueError(
+            f"bad config {path}: [bambu] host, serial and access_code must be strings"
+        )
     if any(credentials.values()) and not all(credentials.values()):
-        raise ValueError(f"bad config {path}: [bambu] requires host, serial and access_code together")
+        raise ValueError(
+            f"bad config {path}: [bambu] requires host, serial and access_code together"
+        )
     port = table.get("port", BAMBU_PORT)
     if type(port) is not int or not 1 <= port <= 65535:
-        raise ValueError(f"bad config {path}: [bambu] port must be an integer from 1 to 65535")
+        raise ValueError(
+            f"bad config {path}: [bambu] port must be an integer from 1 to 65535"
+        )
     return credentials | {"port": port}
 
 
@@ -495,7 +501,7 @@ def sim_command(
     args: argparse.Namespace,
     width: int,
     height: int,
-    settings: dict | None,  # None for --showcase
+    settings: dict | None,  # None for previews that need no settings
     clock,
     sleep,
     providers: dict | None,
@@ -545,13 +551,18 @@ def sim_command(
                 rotation.freeze()
             start = now()
         if args.out is None:
-            return show_window(render, args.scale, args.fps, args.seconds, clock, animating)
+            return show_window(
+                render, args.scale, args.fps, args.seconds, clock, animating
+            )
         seconds = args.seconds or cycle_seconds()
         return write_pngs(render, args.out, args.scale, args.fps, seconds)
     finally:
-        if rotation is not None and providers is None:
-            if (printer := rotation.providers.get("bambu")) is not None:
-                printer.close()
+        if (
+            rotation is not None
+            and providers is None
+            and (printer := rotation.providers.get("bambu")) is not None
+        ):
+            printer.close()
 
 
 def main(
@@ -648,7 +659,10 @@ def main(
             )
         finally:
             lent.close()
-            if providers is None and (printer := rotation.providers.get("bambu")) is not None:
+            if (
+                providers is None
+                and (printer := rotation.providers.get("bambu")) is not None
+            ):
                 printer.close()
     eagle = bool(settings) and settings["eagle"]
     if args.seconds is None:

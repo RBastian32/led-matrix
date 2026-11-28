@@ -105,13 +105,13 @@ class BambuProvider:
             client.on_message = self._on_message
             client.connect_async(self._host, self._port)
             self._client = client
-            if client.loop_start() == mqtt.MQTT_ERR_SUCCESS:
-                return
+            result = client.loop_start()
         except Exception:  # noqa: BLE001 - fetch() never raises on startup failure
-            pass
-        self._client = None
-        self._reset()
-        self._retry_at = self._clock() + 2
+            result = mqtt.MQTT_ERR_UNKNOWN
+        if result != mqtt.MQTT_ERR_SUCCESS:
+            self._client = None
+            self._reset()
+            self._retry_at = self._clock() + 2
 
     def _on_connect(self, client, _userdata, _flags, reason, _properties):
         with self._lock:

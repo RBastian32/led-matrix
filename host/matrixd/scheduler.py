@@ -39,7 +39,15 @@ from matrixd.screens.nfl_next import NflNext, favorite_color, has_color, team_co
 from matrixd.screens.sky import Sky
 from matrixd.screens.vitals import PAGE_SECONDS, Vitals
 
-DEFAULT_SCREENS = ("clock", "vitals", "local_ai", "sky", "nfl_next", "nfl_slate", "bambu")
+DEFAULT_SCREENS = (
+    "clock",
+    "vitals",
+    "local_ai",
+    "sky",
+    "nfl_next",
+    "nfl_slate",
+    "bambu",
+)
 # Seconds; config.example.toml [rotation.durations] overrides them.
 DEFAULT_DURATIONS = {
     "clock": 10,
@@ -118,7 +126,10 @@ def build_entries(
                 ("gpu", "ollama"),
             ),
             Entry(
-                "bambu", BambuScreen(), lambda ctx: durations["bambu"], optional=("bambu",)
+                "bambu",
+                BambuScreen(),
+                lambda ctx: durations["bambu"],
+                optional=("bambu",),
             ),
         )
     }

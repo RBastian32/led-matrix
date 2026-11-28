@@ -71,7 +71,9 @@ def mqtt_client():
 
 @pytest.fixture
 def provider(clock, mqtt_client):
-    result = BambuProvider(**CONFIG, client_factory=Mock(return_value=mqtt_client), clock=clock)
+    result = BambuProvider(
+        **CONFIG, client_factory=Mock(return_value=mqtt_client), clock=clock
+    )
     yield result
     result.close()
 
@@ -176,9 +178,7 @@ def test_mqtt_lifecycle(provider, mqtt_client):
 
 def test_mqtt_factory_is_lazy_and_failures_stay_stale(clock, mqtt_client):
     factory = Mock(side_effect=[OSError("offline"), mqtt_client])
-    provider = BambuProvider(
-        **CONFIG, port=8884, clock=clock, client_factory=factory
-    )
+    provider = BambuProvider(**CONFIG, port=8884, clock=clock, client_factory=factory)
     factory.assert_not_called()
     try:
         assert provider.fetch() == context().bambu
@@ -201,7 +201,9 @@ def test_unconfigured_provider_does_not_create_a_client():
 
 
 @pytest.mark.parametrize("terminal", ["FINISH", "FAILED"])
-def test_terminal_age_is_held_from_the_transition(provider, mqtt_client, clock, terminal):
+def test_terminal_age_is_held_from_the_transition(
+    provider, mqtt_client, clock, terminal
+):
     provider.fetch()
     connected(mqtt_client)
     report(mqtt_client, {"gcode_state": terminal})
@@ -316,7 +318,7 @@ def test_status_labels_and_bar(state, percent, minutes, label, color, filled, fi
 
 def config_file(tmp_path, table=""):
     path = tmp_path / "printer.toml"
-    path.write_text(f'{table}\n[panel]\nwidth = 32\nheight = 16\n')
+    path.write_text(f"{table}\n[panel]\nwidth = 32\nheight = 16\n")
     return path
 
 
@@ -377,9 +379,7 @@ def test_build_rotation_configs_and_skips_unconfigured_printer(tmp_path):
 @pytest.mark.parametrize("command", ["run", "sim"])
 def test_cli_shuts_down_its_printer_provider(command, tmp_path, run, monkeypatch):
     text = "\n".join(f'{key} = "{value}"' for key, value in CONFIG.items())
-    config = config_file(
-        tmp_path, f'[rotation]\nscreens = ["bambu"]\n[bambu]\n{text}'
-    )
+    config = config_file(tmp_path, f'[rotation]\nscreens = ["bambu"]\n[bambu]\n{text}')
     printer = Mock(stale=True)
     printer.fetch.return_value = {}
     monkeypatch.setattr(cli, "BambuProvider", Mock(return_value=printer))
@@ -401,16 +401,18 @@ def test_printer_appears_only_on_its_rotation_turn(provider, mqtt_client, tmp_pa
     connected(mqtt_client)
     report(mqtt_client, recorded_report("running_report"))
     assert rotation.render(1).tobytes() == clock_frame
-    assert rotation.render(2).tobytes() == BambuScreen().render(
-        context("RUNNING", 45, 120)
-    ).tobytes()
+    assert (
+        rotation.render(2).tobytes()
+        == BambuScreen().render(context("RUNNING", 45, 120)).tobytes()
+    )
     assert rotation.render(3).tobytes() == clock_frame
     report(mqtt_client, {"gcode_state": "FINISH"})
     assert rotation.render(4).tobytes() == clock_frame
     assert not rotation.celebrating
-    assert rotation.render(5).tobytes() == BambuScreen().render(
-        context("FINISH", 45, 120)
-    ).tobytes()
+    assert (
+        rotation.render(5).tobytes()
+        == BambuScreen().render(context("FINISH", 45, 120)).tobytes()
+    )
     mqtt_client.on_disconnect(mqtt_client, None, None, 1, None)
     assert rotation.render(5.5).tobytes() == clock_frame
 
@@ -421,10 +423,22 @@ def test_single_state_preview_exports_offline(state, tmp_path, run, monkeypatch)
     monkeypatch.setattr(cli, "BambuProvider", provider)
     config = config_file(tmp_path, '[bambu]\nhost = "printer.test"')
     out = tmp_path / "frames"
-    assert run(
-        "sim", "--printer", state, "--out", str(out), "--config", str(config),
-        "--scale", "1", "--seconds", "0.1",
-    ) == 0
+    assert (
+        run(
+            "sim",
+            "--printer",
+            state,
+            "--out",
+            str(out),
+            "--config",
+            str(config),
+            "--scale",
+            "1",
+            "--seconds",
+            "0.1",
+        )
+        == 0
+    )
     [frame] = out.iterdir()
     with Image.open(frame) as image:
         assert image.size == (32, 16)

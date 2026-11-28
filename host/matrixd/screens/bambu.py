@@ -50,7 +50,10 @@ class BambuScreen(Screen):
         match data.get("state"):
             case "PREPARE":
                 top = ("PREP", (0, 210, 255))
-                middle = (_remaining(minutes) if minutes else "HEATING", (175, 245, 255))
+                middle = (
+                    _remaining(minutes) if minutes else "HEATING",
+                    (175, 245, 255),
+                )
                 fill = _AMBER
             case "RUNNING":
                 top = (progress, WHITE)
@@ -66,7 +69,10 @@ class BambuScreen(Screen):
                 fraction, fill = 1.0, _GREEN
             case "FAILED":
                 top = ("FAIL", _RED)
-                middle = (progress if percent is not None else "STOPPED", (255, 185, 185))
+                middle = (
+                    progress if percent is not None else "STOPPED",
+                    (255, 185, 185),
+                )
                 fill = _RED
             case _:
                 return canvas
