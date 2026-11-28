@@ -14,9 +14,11 @@ from serial.tools import list_ports as serial_list_ports
 from matrixd import celebrations, control, protocol
 from matrixd.animations import ANIMATIONS, Demo
 from matrixd.celebrations import Celebration
-from matrixd.control import ControlServer
+from matrixd.control import ControlError, ControlServer, request_busy_toggle
+from matrixd.dnd import DoNotDisturb
 from matrixd.patterns import PATTERNS
 from matrixd.providers.gpu import GpuProvider
+from matrixd.providers.in_use import in_use_provider
 from matrixd.providers.nfl import nfl_providers, team_abbr
 from matrixd.providers.ollama import DEFAULT_BASE_URL, OllamaProvider
 from matrixd.providers.system import SystemProvider
@@ -138,8 +140,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--scale", type=_positive_int, default=12, help="pixel scale for --sim"
     )
 
+    busy = sub.add_parser("busy", help="toggle the BUSY sign of a running 'run'")
+
     ports = sub.add_parser("list-ports", help="list serial ports")
-    for command in (run, sim, send_test, snake, ports):
+    for command in (run, sim, send_test, snake, busy, ports):
         command.add_argument(
             "--config", default=DEFAULT_CONFIG, help="path to the config TOML"
         )
@@ -187,7 +191,9 @@ def _quiet_hours(table) -> tuple[day_time, day_time] | None:
 
 
 def load_settings(path: str | Path) -> dict:
-    """What run, sim and snake need besides load_config; ValueError if unusable.
+    """What run, sim, snake and busy need besides load_config.
+
+    ValueError if unusable.
 
     load_config must have accepted the file first.
     """
@@ -245,7 +251,12 @@ def load_settings(path: str | Path) -> dict:
 
 
 def build_rotation(
-    settings: dict, width: int, height: int, providers: dict | None, now
+    settings: dict,
+    width: int,
+    height: int,
+    providers: dict | None,
+    now,
+    sign=lambda: None,
 ) -> Rotation:
     """The rotation; providers None means the real ones."""
     if providers is None:
@@ -273,11 +284,25 @@ def build_rotation(
         _log,
         quiet_hours=settings["quiet_hours"],
         eagle=settings["eagle"],
+        sign=sign,
     )
 
 
 def _log(message: str) -> None:
     print(message, file=sys.stderr)
+
+
+def busy_command(port: int) -> int:
+    try:
+        on = request_busy_toggle(port)
+    except ControlError as error:
+        print(f"matrixd busy: {error}", file=sys.stderr)
+        return 1
+    if on is None:
+        print("matrixd busy: 'matrixd run' is not running", file=sys.stderr)
+        return 1
+    print(f"BUSY sign {'on' if on else 'off'}")
+    return 0
 
 
 def list_ports_command(serial_port: str, list_ports) -> int:
@@ -451,7 +476,7 @@ def main(
         serial_port, width, height = load_config(args.config)
         settings = None
         if (
-            args.command in ("run", "snake")
+            args.command in ("run", "snake", "busy")
             or (args.command == "sim" and not args.showcase)
             or getattr(args, "pattern", None) in celebrations.KINDS
         ):
@@ -461,6 +486,8 @@ def main(
         return 2
     if args.command == "list-ports":
         return list_ports_command(serial_port, list_ports)
+    if args.command == "busy":
+        return busy_command(settings["control_port"])
     if args.command in ("sim", "send-test") and args.fps is None:
         kind = args.celebration if args.command == "sim" else args.pattern
         args.fps = celebrations.FPS if kind in celebrations.KINDS else DEFAULT_FPS
@@ -499,10 +526,13 @@ def main(
         return sim_command(args, width, height, settings, clock, sleep, providers, now)
 
     if args.command == "run":
-        rotation = build_rotation(
-            settings, width, height, providers, lambda elapsed: now()
+        dnd = DoNotDisturb(
+            in_use_provider(_log) if providers is None else providers.get("in_use")
         )
-        lent = ControlServer(settings["control_port"], _log)
+        rotation = build_rotation(
+            settings, width, height, providers, lambda elapsed: now(), dnd.sign
+        )
+        lent = ControlServer(settings["control_port"], _log, dnd.toggle_busy)
         try:
             return stream(
                 lambda frame, elapsed: pixels(rotation.render(elapsed)),

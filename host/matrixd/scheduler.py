@@ -1,7 +1,8 @@
 """The screen rotation (SPEC §5.5): one screen at a time, each for its turn.
 
 A live game temporarily replaces the normal rotation. A score change can take
-over the panel for a celebration, which does not flash in quiet hours.
+over the panel for a celebration, which does not flash in quiet hours. A
+do-not-disturb sign replaces all of these.
 """
 
 import math
@@ -13,6 +14,7 @@ from datetime import datetime, time
 from PIL import Image
 
 from matrixd.celebrations import Celebration, Opponent, ScoreWatch
+from matrixd.dnd import draw_sign
 from matrixd.providers.nfl import team_abbr
 from matrixd.screens.base import Context, Screen
 from matrixd.screens.clock import Clock
@@ -142,7 +144,9 @@ class Rotation:
         *,
         quiet_hours: tuple[time, time] | None = None,  # (start, end), local
         eagle: bool = False,  # the favorite's touchdowns fly the eagle
+        sign: Callable[[], str | None] = lambda: None,  # DoNotDisturb.sign
     ):
+        self.sign = sign
         self.quiet_hours = quiet_hours
         self.eagle = eagle
         self.entries = entries
@@ -198,6 +202,19 @@ class Rotation:
         return self._celebration is not None or self._flash is not None
 
     def render(self, elapsed: float) -> Image.Image:
+        kind = self.sign()
+        image = self._render_rotation(elapsed)
+        if kind is None:
+            return image
+        # The games were still followed, so nothing from behind the sign is news
+        # when it goes; drop what they started, and begin a fresh turn after it.
+        self._celebration = None
+        self._waiting.clear()
+        self._clear_featured()
+        self._since = None
+        return draw_sign(kind, *self.size)
+
+    def _render_rotation(self, elapsed: float) -> Image.Image:
         base, failed = self.poll(elapsed)
         if self._game:
             base = self._named(base)
