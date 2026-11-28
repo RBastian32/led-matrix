@@ -31,7 +31,7 @@ from matrixd.screens.nfl_live import (
     shares_identity,
 )
 from matrixd.screens.nfl_next import PAGE_SECONDS as NFL_PAGE_SECONDS
-from matrixd.screens.nfl_next import NflNext, favorite_color, team_color
+from matrixd.screens.nfl_next import NflNext, favorite_color, has_color, team_color
 from matrixd.screens.vitals import PAGE_SECONDS, Vitals
 
 DEFAULT_SCREENS = ("clock", "vitals", "local_ai", "nfl_next", "nfl_slate")
@@ -432,14 +432,8 @@ class Rotation:
             elif not held:
                 kinds = self._scores.update(game)
                 self._waiting += [(kind, self._scores.opponent) for kind in kinds]
-            if game and (
-                self._live.color
-                or any(
-                    (side := game.get(where) or {}).get("abbr") == self._live.team
-                    and side.get("color")
-                    for where in ("home", "away")
-                )
-            ):
+            # A read without the favorite's colour keeps the one last seen.
+            if game and has_color(game, self._live.team):
                 self._color = favorite_color(self._live.team, self._live.color, game)
         if self._celebration:
             celebration, start = self._celebration

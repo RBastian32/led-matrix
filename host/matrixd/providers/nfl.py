@@ -271,6 +271,10 @@ class _EspnProvider(Provider):
                 if team.get(field) is None:
                     team[field] = value
 
+    def _paint_game(self, game: dict) -> None:
+        self._paint(game["home"])
+        self._paint(game["away"])
+
 
 class ScoreboardProvider(_EspnProvider):
     """fetch() -> {"games": [game, ...]}, in ESPN's order; see _game().
@@ -302,8 +306,7 @@ class ScoreboardProvider(_EspnProvider):
     def fetch(self) -> dict:
         value = super().fetch()
         for game in value["games"]:
-            self._paint(game["home"])
-            self._paint(game["away"])
+            self._paint_game(game)
         return value
 
 
@@ -365,8 +368,7 @@ class ScheduleProvider(_EspnProvider):
         value = super().fetch()
         for game in (value["next"], value["last"]):
             if game:
-                self._paint(game["home"])
-                self._paint(game["away"])
+                self._paint_game(game)
         return value
 
 

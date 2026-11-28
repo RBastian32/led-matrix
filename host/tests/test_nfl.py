@@ -14,6 +14,7 @@ import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from matrixd.__main__ import DEFAULT_CONFIG, build_rotation, load_settings, stream
@@ -1474,18 +1475,13 @@ def test_the_standings_scroll_starts_over_on_a_new_turn(context):
 def next_then_clock(context, fps, clock_seconds, *, schedule=False, **durations):
     """A rotation of nfl_next and the clock; `schedule` adds its pages to nfl_next."""
 
-    class StaticProvider:
-        def __init__(self, value, *, stale=False):
-            self._value = value
-            self.stale = stale
-
-        def fetch(self):
-            return copy.deepcopy(self._value)
+    def static(value, *, stale=False):
+        return SimpleNamespace(fetch=lambda: copy.deepcopy(value), stale=stale)
 
     providers = {
-        "nfl_scoreboard": StaticProvider({"games": []}, stale=True),
-        "nfl_schedule": StaticProvider(context.nfl_schedule, stale=not schedule),
-        "nfl_standings": StaticProvider(context.nfl_standings),
+        "nfl_scoreboard": static({"games": []}, stale=True),
+        "nfl_schedule": static(context.nfl_schedule, stale=not schedule),
+        "nfl_standings": static(context.nfl_standings),
     }
     settings = load_settings(DEFAULT_CONFIG) | {
         "fps": fps,

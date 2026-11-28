@@ -91,6 +91,11 @@ def team_color(side: dict, favorite: str = "", override=None):
     return side.get("color") or _TEAM_COLORS.get(side.get("abbr"), WHITE)
 
 
+def has_color(game: dict, team: str) -> bool:
+    """Whether `game` itself carries the colour of `team`."""
+    return bool(_matchup(game, team)[0].get("color"))
+
+
 def favorite_color(team: str, override, *games):
     """team_color() of the favorite, from the first of `games` with its colour."""
     sides = (_matchup(game or {}, team)[0] for game in games)
@@ -419,10 +424,8 @@ class NflNext(Screen):
     def render(self, ctx: Context) -> Image.Image:
         canvas = ctx.canvas()
         pages, ends = self._timeline(ctx)
-        if self._drawn and ctx.elapsed < self._drawn[1]:
-            self._drawn = None  # a new turn
-        if not self._drawn:
-            self._shift = 0.0
+        if not self._drawn or ctx.elapsed < self._drawn[1]:
+            self._drawn, self._shift = None, 0.0  # a new turn
         index = bisect_right(ends, ctx.elapsed - self._shift + 1e-6)
         last = None
         if self._drawn:
