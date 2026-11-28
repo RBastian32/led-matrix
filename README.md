@@ -123,7 +123,8 @@ While `matrixd run` is running, a sign can take the whole panel:
 
 ON AIR wins over BUSY. No scores take over or celebrate while a sign is up, and
 what happened in the meantime is not celebrated afterwards. Snake still gets the
-panel. `busy` finds `run` at `control_port`, so both must use the same one.
+panel. Loop alerts wait for the sign and any NFL scoring animation to clear.
+`busy` finds `run` at `control_port`, so both must use the same one.
 Restart a `run` that was started before an update.
 
 ### Toggling BUSY with a keyboard shortcut

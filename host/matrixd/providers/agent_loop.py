@@ -11,8 +11,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from matrixd.providers.base import Provider
 
-STATES = ("coding", "review", "returned", "escalated", "accept", "done")
 NEEDS_YOU = ("escalated", "accept")
+_STATES = ("coding", "review", "returned", *NEEDS_YOU, "done")
 _BD_TIMEOUT = 3
 _BD_COMMAND = [
     "bd",
@@ -25,7 +25,7 @@ _BD_COMMAND = [
     "--exclude-type=epic,event",
     "--sort=updated",
     "--label-any",
-    ",".join(f"loop:{state}" for state in STATES),
+    ",".join(f"loop:{state}" for state in _STATES),
 ]
 _MONTHS = [
     "jan",
@@ -79,7 +79,7 @@ def _beads(rows: object) -> tuple[Bead, ...]:
         if row.get("issue_type") in {"epic", "event"}:
             continue
         labels = row.get("labels") or []
-        state = next((state for state in STATES if f"loop:{state}" in labels), "")
+        state = next((state for state in _STATES if f"loop:{state}" in labels), "")
         if state:
             round_ = next(
                 (
@@ -169,7 +169,7 @@ class _SessionLog:
                 self._offset += len(line)
                 try:
                     event = json.loads(line)
-                except (ValueError, UnicodeDecodeError):
+                except ValueError:
                     continue
                 if isinstance(event, dict):
                     self._consume(event)
@@ -183,8 +183,9 @@ class _SessionLog:
             return
 
         limit, reset = False, None
-        if kind == "rate_limit_event":
-            info = event.get("rate_limit_info") or {}
+        if kind == "rate_limit_event" and isinstance(
+            info := event.get("rate_limit_info"), dict
+        ):
             limit = info.get("status") == "rejected"
             reset = _instant(info.get("resetsAt")) if limit else None
         elif (
@@ -205,8 +206,8 @@ class _SessionLog:
                 )
             reset = _text_reset(message, occurred)
         elif kind in ("error", "turn.failed"):
-            error = event if kind == "error" else event.get("error") or {}
-            message = error.get("message", "")
+            error = event if kind == "error" else event.get("error")
+            message = error.get("message") if isinstance(error, dict) else None
             limit = isinstance(message, str) and _LIMIT.match(message) is not None
             reset = _text_reset(message, occurred) if limit else None
 

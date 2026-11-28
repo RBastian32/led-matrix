@@ -14,6 +14,7 @@ RALPH = (80, 230, 160)
 ALICE = (201, 146, 255)
 SKIN = (255, 207, 146)
 DARK = (44, 28, 50)
+FRAMES = (115, 63, 169)
 INK = (220, 237, 255)
 GOLD = (255, 191, 62)
 RED = (255, 115, 110)
@@ -27,9 +28,6 @@ def _character(canvas, x, y, color, pose, beat, *, glasses=False):
     draw.rectangle((x + 1, y + 2, x + 5, y + 6), fill=SKIN)
     draw.line((x + 2, y + 1, x + 4, y + 1), fill=color)
     draw.line((x + 1, y + 2, x + 5, y + 2), fill=color)
-    if glasses:
-        draw.line((x, y + 3, x + 6, y + 3), fill=DARK)
-        draw.point([(x + 1, y + 4), (x + 5, y + 4)], fill=DARK)
     if pose == "sleep":
         draw.line((x + 1, y + 4, x + 2, y + 4), fill=DARK)
         draw.line((x + 4, y + 4, x + 5, y + 4), fill=DARK)
@@ -41,6 +39,11 @@ def _character(canvas, x, y, color, pose, beat, *, glasses=False):
             draw.point((x + 4, y + 5 + beat), fill=(48, 130, 255))
         else:
             draw.line((x + 2, y + 6, x + 4, y + 6), fill=DARK)
+    if glasses:
+        for left in (x, x + 4):
+            draw.rectangle((left, y + 3, left + 2, y + 5), outline=FRAMES)
+            draw.point((left + 1, y + 4), fill=SKIN if pose == "sleep" else INK)
+        draw.point((x + 3, y + 4), fill=FRAMES)
 
     draw.rectangle((x + 1, y + 7, x + 5, y + 8), fill=color)
     if pose == "type":
@@ -74,6 +77,7 @@ def _bead_text(canvas, bead, *, notice=False):
 
 def _paused(canvas, pause, now, beat):
     _character(canvas, 1, 5, RALPH, "sleep", beat)
+    text(canvas, 1, 1, "Z", TINY, RALPH)
     _center(canvas, 1, "PAUSED", GOLD)
     if pause.reset is not None:
         reset = pause.reset.astimezone(now.tzinfo)
@@ -125,9 +129,10 @@ def draw_alert(
         _characters(canvas, "party", "party", beat, y=5 - beat)
         _center(canvas, 2, bead.short_id, INK)
         draw = ImageDraw.Draw(canvas)
-        for offset, color in enumerate((RED, ALICE, RALPH, GOLD)):
-            for x in (2 + offset * 3 + beat, canvas.width - 3 - offset * 3 - beat):
-                draw.point((x, 1 + (offset + beat) % 3 * 2), fill=color)
+        for offset, color in enumerate((RED, ALICE, RALPH)):
+            left = 2 + offset * 2 + beat
+            for x in (left, canvas.width - 1 - left):
+                draw.point((x, 1 + (offset + beat) % 3), fill=color)
         _center(canvas, 9, "YAY", GOLD)
     elif kind == "returned":
         _characters(canvas, "sad", "wait", beat)
@@ -183,7 +188,7 @@ class AgentLoopAlerts:
             self._remind_at = elapsed + REMINDER_SECONDS
         elif elapsed >= self._remind_at:
             if not any(kind == "needs-you" for kind, _ in self._queue):
-                self._queue.append(("needs-you", pending[0]))
+                self._queue.append(("needs-you", None))
             self._remind_at = elapsed + REMINDER_SECONDS
 
     def render(
@@ -195,13 +200,23 @@ class AgentLoopAlerts:
                 self._queue.popleft()
                 self._shown = 0.0
         self._last_visible = None
-        if not ctx.agent_loop_stale:
-            self.observe(ctx.agent_loop.get("beads", ()), elapsed)
-        if covered or ctx.agent_loop_stale or not self._queue:
+        if ctx.agent_loop_stale:
             return None
-        kind, bead = self._queue[0]
-        self._last_visible = elapsed
-        return draw_alert(ctx, kind, bead, self._shown, steady=steady)
+        beads = ctx.agent_loop.get("beads", ())
+        self.observe(beads, elapsed)
+        if covered:
+            return None
+        while self._queue:
+            kind, bead = self._queue[0]
+            if bead is None:  # Pick a still-pending bead when the reminder can show.
+                bead = next((bead for bead in beads if bead.state in NEEDS_YOU), None)
+                if bead is None:
+                    self._queue.popleft()
+                    self._shown = 0.0
+                    continue
+            self._last_visible = elapsed
+            return draw_alert(ctx, kind, bead, self._shown, steady=steady)
+        return None
 
 
 _PREVIEW_BEAD = Bead("sbx-6ja.127", "coding", 1)

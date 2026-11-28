@@ -275,6 +275,17 @@ def test_dnd_defers_loop_animation(tmp_path):
     assert active.animating
 
 
+def test_dnd_discards_a_reminder_if_the_bead_is_resolved_before_it_shows(tmp_path):
+    sign = [BUSY]
+    active, source, _ = rotation(tmp_path, sign=lambda: sign[0])
+    source.value = reading(Bead(ID, "accept", 1))
+    active.render(0)
+    active.render(600)
+    source.value = reading(Bead(ID, "done", 1))
+    sign[0] = None
+    assert active.render(601).tobytes() != alert("needs-you")
+
+
 @pytest.mark.parametrize("away", ["PHI", "CHI"])
 def test_nfl_celebration_precedes_loop_animation(tmp_path, away):
     active, source, board = rotation(tmp_path, team="PHI")
@@ -286,6 +297,16 @@ def test_nfl_celebration_precedes_loop_animation(tmp_path, away):
     assert active.celebrating
     assert active.render(25).tobytes() == alert("needs-you")
     assert active.animating
+
+
+def test_agent_loop_keeps_its_turn_during_a_live_favorite_game(tmp_path):
+    active, _, board = rotation(tmp_path, team="PHI")
+    board.games = [game(0)]
+    active.render(0)
+    active.render(20)  # The clock follows the four five-second game pages.
+    active.render(25)  # The vitals turn follows the clock.
+    idle = AgentLoopPreview(32, 16, "idle").draw(0).tobytes()
+    assert active.render(30).tobytes() == idle
 
 
 @pytest.mark.parametrize("scene", LOOP_SCENES)
