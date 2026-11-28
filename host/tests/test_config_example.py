@@ -11,6 +11,7 @@ EXPECTED = {
     "panel": {"width": 32, "height": 16},
     "favorites": {"nfl_team": "PHI", "color": "00C828", "celebration": "eagle"},
     "location": {"lat": 0.0, "lon": 0.0, "units": "imperial"},
+    "weather": {"url": "https://api.open-meteo.com/v1/forecast"},
     "quiet_hours": {"start": "23:00", "end": "07:30", "brightness": 8},
     "ollama": {"base_url": "http://localhost:11434", "vram_total_gb": 24},
     "agent_loop": {"status_path": ""},

@@ -181,7 +181,16 @@ def _sky_palette(sun_alt: float) -> tuple[Color, Color, Color]:
 
 
 def _body_xy(pos: BodyPosition, width: int, horizon_y: float) -> tuple[float, float]:
-    arc = _clamp(pos.hour_angle / pos.half_arc, -1.15, 1.15)
+    # The hour angle wraps from +pi to -pi at lower culmination, where a body can
+    # still be visible. So x heads back to the centre as it nears the wrap.
+    arc = math.copysign(
+        min(
+            abs(pos.hour_angle) / pos.half_arc,
+            1.15,
+            (math.pi - abs(pos.hour_angle)) * 3.0,
+        ),
+        pos.hour_angle,
+    )
     x = (width - 1) * (0.5 + 0.42 * arc)
     top_y = min(2.5, horizon_y * 0.25)
     y = horizon_y - (pos.altitude / pos.max_altitude) * (horizon_y - top_y)
@@ -312,8 +321,9 @@ def _draw_stars(
     sun_alt: float,
     elapsed: float,
     horizon_y: int,
+    cloud_frac: float,
 ) -> None:
-    visibility = _clamp((-2.0 - sun_alt) / 8.0)
+    visibility = _clamp((-2.0 - sun_alt) / 8.0) * (1.0 - cloud_frac)
     if visibility <= 0 or horizon_y <= 0:
         return
     width = len(grid[0])
@@ -327,11 +337,13 @@ def _draw_moon(
     moon: MoonPosition,
     sun_alt: float,
     horizon_y: int,
+    cloud_frac: float,
 ) -> None:
     if moon.altitude <= -2.0 or sun_alt >= 8.0 or moon.illumination < 0.06:
         return
     width = len(grid[0])
     vis = _clamp((8.0 - sun_alt) / 10.0) * _clamp((moon.altitude + 2.0) / 5.0)
+    vis *= 1.0 - cloud_frac * 0.85  # a faint glow through full overcast
     mx, my = _body_xy(moon, width, float(horizon_y))
     cx, cy = round(mx), round(my)
     moon_color = (232, 238, 250)
@@ -526,8 +538,8 @@ class Sky(Screen):
         grid: list[list[Color]] = [[(0, 0, 0)] * ctx.width for _ in range(ctx.height)]
 
         _draw_sky_background(grid, sun, sun_x, horizon_y, cloud_frac, precip)
-        _draw_stars(grid, sun.altitude, ctx.elapsed, horizon_y)
-        _draw_moon(grid, moon, sun.altitude, horizon_y)
+        _draw_stars(grid, sun.altitude, ctx.elapsed, horizon_y, cloud_frac)
+        _draw_moon(grid, moon, sun.altitude, horizon_y, cloud_frac)
         _draw_sun(grid, sun, sun_x, sun_y, horizon_y, cloud_frac)
         _draw_clouds(grid, sun.altitude, ctx.elapsed, horizon_y, cloud_frac, precip)
         _draw_precipitation(grid, sun.altitude, ctx.elapsed, horizon_y, precip)

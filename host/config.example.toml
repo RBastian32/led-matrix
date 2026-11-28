@@ -17,6 +17,9 @@ lat = 0.0
 lon = 0.0
 units = "imperial"
 
+[weather]
+url = "https://api.open-meteo.com/v1/forecast"
+
 [quiet_hours]
 start = "23:00"
 end = "07:30"

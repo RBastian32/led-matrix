@@ -218,6 +218,12 @@ def _coordinate(value, limit: float) -> bool:
     )
 
 
+def _example_weather_url() -> str:
+    """[weather] url of config.example.toml, for a config that does not set it."""
+    with open(DEFAULT_CONFIG, "rb") as f:
+        return tomllib.load(f)["weather"]["url"]
+
+
 def load_settings(path: str | Path) -> dict:
     """What run, sim, snake and busy need besides load_config.
 
@@ -232,6 +238,7 @@ def load_settings(path: str | Path) -> dict:
         ollama = config.get("ollama", {})
         favorites = config.get("favorites", {})
         location = config.get("location", {})
+        weather_url = config.get("weather", {}).get("url")
         if not isinstance(location, dict):
             # ValueError like every other unusable config.
             raise ValueError(f"bad config {path}: bad [location]")  # noqa: TRY004
@@ -247,6 +254,9 @@ def load_settings(path: str | Path) -> dict:
             "lat": location.get("lat", 0.0),
             "lon": location.get("lon", 0.0),
             "units": location.get("units", "imperial"),
+            "weather_url": _example_weather_url()
+            if weather_url is None
+            else weather_url,
         }
         screens, brightness = settings["screens"], settings["brightness"]
         checks = {
@@ -266,14 +276,17 @@ def load_settings(path: str | Path) -> dict:
             "[location] lat": _coordinate(settings["lat"], 90.0),
             "[location] lon": _coordinate(settings["lon"], 180.0),
             "[location] units": settings["units"] in VALID_UNITS,
+            "[weather] url": isinstance(settings["weather_url"], str),
         }
     except AttributeError as error:  # a table that is not a table
         raise ValueError(f"bad config {path}: {error}") from error
     for key, good in checks.items():
         if not good:
             raise ValueError(f"bad config {path}: bad {key}")
-    settings["lat"] = float(settings["lat"])
-    settings["lon"] = float(settings["lon"])
+    # One coordinate alone is not a location.
+    complete = {"lat", "lon"} <= location.keys()
+    settings["lat"] = float(settings["lat"]) if complete else 0.0
+    settings["lon"] = float(settings["lon"]) if complete else 0.0
     try:
         color = favorites.get("color")
         settings["nfl_color"] = None if color is None else parse_rgb(color)
@@ -305,7 +318,9 @@ def build_rotation(
             "system": SystemProvider(),
             "gpu": GpuProvider(),
             "ollama": OllamaProvider(settings["base_url"]),
-            "weather": WeatherProvider(lat, lon, settings.get("units", "imperial")),
+            "weather": WeatherProvider(
+                settings["weather_url"], lat, lon, settings.get("units", "imperial")
+            ),
             **nfl_providers(settings["nfl_team"]),
         }
     entries = build_entries(

@@ -8,11 +8,11 @@ keeping the last good reading.
 import json
 import math
 import urllib.parse
+from datetime import datetime, timedelta
 
 from matrixd.providers.base import Provider
 from matrixd.providers.web import get
 
-FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 POLL_INTERVAL_S = 15 * 60
 RETRY_INTERVAL_S = 30.0
 VALID_UNITS = ("imperial", "metric")
@@ -39,8 +39,8 @@ def has_location(lat, lon) -> bool:
     return not (lat == 0.0 and lon == 0.0)
 
 
-def forecast_url(lat: float, lon: float, units: str = "imperial") -> str:
-    """The Open-Meteo forecast URL for `(lat, lon)` and `units`."""
+def forecast_url(url: str, lat: float, lon: float, units: str = "imperial") -> str:
+    """The forecast request to the endpoint `url` for `(lat, lon)` and `units`."""
     temp_unit = "fahrenheit" if units == "imperial" else "celsius"
     query = urllib.parse.urlencode(
         {
@@ -54,7 +54,7 @@ def forecast_url(lat: float, lon: float, units: str = "imperial") -> str:
             "temperature_unit": temp_unit,
         }
     )
-    return f"{FORECAST_URL}?{query}"
+    return f"{url}?{query}"
 
 
 def wmo_condition(code: int | None) -> str | None:
@@ -103,25 +103,35 @@ def _first_float(values) -> float | None:
     return None
 
 
+def _local_time(value) -> datetime | None:
+    """An Open-Meteo local timestamp, which has no offset."""
+    try:
+        when = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return when if when.tzinfo is None else None
+
+
 def _precip_prob_12h(hourly, current_time) -> list[int | None]:
-    if not isinstance(hourly, dict):
+    """The 12 hours from now, or nothing if the series cannot be aligned.
+
+    Each value covers the hour before its timestamp, so the first one still to
+    come is stamped after `current_time`, by an hour at most.
+    """
+    now = _local_time(current_time)
+    if now is None or not isinstance(hourly, dict):
         return []
     probs = hourly.get("precipitation_probability")
-    if not isinstance(probs, list):
-        return []
-    start = 0
     times = hourly.get("time")
-    if (
-        isinstance(current_time, str)
-        and len(current_time) >= 13
-        and isinstance(times, list)
-    ):
-        hour_key = f"{current_time[:13]}:00"
-        for idx, stamp in enumerate(times):
-            if isinstance(stamp, str) and stamp >= hour_key:
-                start = idx
-                break
-    return [_int(value, 0, 100) for value in probs[start : start + 12]]
+    if not isinstance(probs, list) or not isinstance(times, list):
+        return []
+    for start, stamp in enumerate(times):
+        when = _local_time(stamp)
+        if when is not None and when > now:
+            if when - now > timedelta(hours=1):
+                return []
+            return [_int(value, 0, 100) for value in probs[start : start + 12]]
+    return []
 
 
 def _derive_condition(
@@ -152,6 +162,7 @@ class WeatherProvider(Provider):
 
     def __init__(
         self,
+        url: str,
         lat: float,
         lon: float,
         units: str = "imperial",
@@ -163,7 +174,7 @@ class WeatherProvider(Provider):
         self._lat = lat
         self._lon = lon
         self._units = units if units in VALID_UNITS else "imperial"
-        self._url = forecast_url(lat, lon, self._units)
+        self.url = forecast_url(url, lat, lon, self._units)
         self._urlopen = urlopen
 
     def empty(self) -> dict:
@@ -185,7 +196,7 @@ class WeatherProvider(Provider):
     def read(self) -> dict:
         if not has_location(self._lat, self._lon):
             return self.empty()
-        with self._urlopen(self._url, timeout=self.timeout) as reply:
+        with self._urlopen(self.url, timeout=self.timeout) as reply:
             data = json.load(reply)
         if not isinstance(data, dict) or not isinstance(data.get("current"), dict):
             raise TypeError("no current object in weather reply")
@@ -197,8 +208,12 @@ class WeatherProvider(Provider):
         precipitation = _float(current.get("precipitation"), 0.0)
         rain = _float(current.get("rain"), 0.0)
         snowfall = _float(current.get("snowfall"), 0.0)
+        temp = _float(current.get("temperature_2m"))
+        measurements = (temp, code, cloud_cover, precipitation, rain, snowfall)
+        if all(value is None for value in measurements):
+            raise ValueError("no measurements in weather reply")
         return {
-            "temp": _float(current.get("temperature_2m")),
+            "temp": temp,
             "high": _first_float(daily.get("temperature_2m_max")),
             "low": _first_float(daily.get("temperature_2m_min")),
             "weather_code": code,
