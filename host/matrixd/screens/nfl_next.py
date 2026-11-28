@@ -1,9 +1,9 @@
 """The favorite's next game, latest result and division standings."""
 
+import math
 import re
 from bisect import bisect_right
 from datetime import datetime
-from itertools import accumulate
 
 from PIL import Image
 
@@ -15,6 +15,9 @@ from matrixd.screens.base import DAYS, WHITE, Context, Screen
 PAGE_SECONDS = 4
 _STANDINGS_HOLD_SECONDS = 2  # before and after the scroll
 _SCROLL_STEP_SECONDS = 0.2  # per pixel, at 5 FPS or more
+# The standings scroll's pages; every other page is None.
+_SCROLL = "scroll"
+_FINAL = "final"  # the last offset
 _LINE_YS = (1, 10)
 _ROW_PITCH = _LINE_YS[1] - _LINE_YS[0]
 _MIN_GAP = 2  # pixels between a team and its record
@@ -225,13 +228,14 @@ class NflNext(Screen):
         self.team = team
         self.page_seconds = page_seconds
         self.color = color
+        self.fps = fps
         # No step is shorter than a frame, so that frames on time show each one.
         self.scroll_step = max(_SCROLL_STEP_SECONDS, 1 / fps if fps else 0)
         self._drawn: tuple[int, float] | None = None  # the last page and when
         self._shift = 0.0  # delay added by slow frames during the current turn
 
     def _pages(self, ctx: Context):
-        """(seconds, [text() arguments]) for each page or scroll step."""
+        """(seconds, [text() arguments], kind) for each page or scroll step."""
         if not self.team:
             return
         schedule = _schedule(ctx)
@@ -263,7 +267,7 @@ class NflNext(Screen):
                 countdown = _countdown(seconds, ctx.width)
         lines = ((label, team_color(opponent)), (countdown, primary))
         if items := _centred(ctx, lines):
-            yield self.page_seconds, items
+            yield self.page_seconds, items, None
         if kickoff:
             hour = kickoff.hour % 12 or 12
             lines = (
@@ -271,10 +275,10 @@ class NflNext(Screen):
                 (f"{hour}:{kickoff.minute:02}", primary),
             )
             if items := _centred(ctx, lines):
-                yield self.page_seconds, items
+                yield self.page_seconds, items, None
         lines = ((_date(kickoff), primary), (_channel(ctx, game), primary))
         if items := _centred(ctx, lines):
-            yield self.page_seconds, items
+            yield self.page_seconds, items, None
 
         ours = _record(favorite.get("record")) or season
         theirs = _record(opponent.get("record")) or _record(records.get(abbr))
@@ -289,7 +293,7 @@ class NflNext(Screen):
             else []
         )
         if rows:
-            yield self.page_seconds, rows
+            yield self.page_seconds, rows, None
 
     def _last(self, ctx, game, standings, season, primary, secondary):
         favorite, opponent, _ = _matchup(game, self.team)
@@ -312,7 +316,7 @@ class NflNext(Screen):
         )
         items += _centred(ctx, lines, left=BIG.width + _MIN_GAP if items else 0)
         if items:
-            yield self.page_seconds, items
+            yield self.page_seconds, items, None
 
         rows = []
         for y, side in zip(_LINE_YS, (favorite, opponent), strict=True):
@@ -326,7 +330,7 @@ class NflNext(Screen):
                     team_color(side, self.team, self.color),
                 )
         if rows:
-            yield self.page_seconds, rows
+            yield self.page_seconds, rows, None
 
         streak = next(
             (
@@ -338,7 +342,7 @@ class NflNext(Screen):
         )
         lines = ((season or "", secondary), (streak or "", secondary))
         if items := _centred(ctx, lines):
-            yield self.page_seconds, items
+            yield self.page_seconds, items, None
 
     def _standings(self, ctx: Context, standings: dict):
         for key, title in (
@@ -364,6 +368,7 @@ class NflNext(Screen):
                     yield (
                         self.page_seconds,
                         [(ctx.width // 2, y, title, font, WHITE, "center")],
+                        None,
                     )
             yield from self._scroll_standings(ctx, rows)
 
@@ -382,34 +387,62 @@ class NflNext(Screen):
                     and y < ctx.height
                     for item in _row(ctx, y, *row)
                 ],
+                _FINAL if offset == distance else _SCROLL,
             )
+
+    def _timeline(self, ctx: Context):
+        """_pages() as a list, and when each of them ends.
+
+        A final offset starts on a frame, so that frames on time hold it for
+        all of its seconds without making the turn any longer.
+        """
+        pages = list(self._pages(ctx))
+        ends = []
+        end = 0
+        for duration, _, kind in pages:
+            if kind == _FINAL and self.fps and ends:
+                end = ends[-1] = math.ceil(end * self.fps - 1e-6) / self.fps
+            end += duration
+            ends.append(end)
+        return pages, ends
 
     def is_relevant(self, ctx: Context) -> bool:
         return next(self._pages(ctx), None) is not None
 
     def seconds(self, ctx: Context) -> float:
-        total = sum(duration for duration, _ in self._pages(ctx))
+        _, ends = self._timeline(ctx)
+        total = ends[-1] if ends else 0
         if self._drawn and ctx.elapsed >= self._drawn[1]:
             total += self._shift
         return total
 
     def render(self, ctx: Context) -> Image.Image:
         canvas = ctx.canvas()
-        pages = list(self._pages(ctx))
-        ends = list(accumulate(duration for duration, _ in pages))
-        if not self._drawn or ctx.elapsed < self._drawn[1]:
+        pages, ends = self._timeline(ctx)
+        if self._drawn and ctx.elapsed < self._drawn[1]:
+            self._drawn = None  # a new turn
+        if not self._drawn:
             self._shift = 0.0
         index = bisect_right(ends, ctx.elapsed - self._shift + 1e-6)
-        # A frame early or late must not skip a scroll step: while the frames
-        # keep coming, go on by one page at most and push the schedule back so
-        # the remaining steps and final hold still play in full.
+        last = None
         if self._drawn:
             last, at = self._drawn
-            if 0 <= ctx.elapsed - at < _STANDINGS_HOLD_SECONDS and index > last + 1:
-                index = last + 1
-                self._shift = ctx.elapsed - (ends[index] - pages[index][0] / 2)
-        self._drawn = index, ctx.elapsed
+            # A frame early or late must not skip a scroll step: while the
+            # frames keep coming, stop at the first one not yet shown and push
+            # the schedule back, so that the rest still plays.
+            if ctx.elapsed - at < _STANDINGS_HOLD_SECONDS:
+                for skipped in range(last + 1, index):
+                    duration, _, kind = pages[skipped]
+                    if kind:
+                        index = skipped
+                        self._shift = ctx.elapsed - (ends[index] - duration / 2)
+                        break
         if index < len(pages):
-            for item in pages[index][1]:
+            duration, items, kind = pages[index]
+            # The final offset's hold counts from the first frame that shows it.
+            if kind == _FINAL and index != last:
+                self._shift = ctx.elapsed - (ends[index] - duration)
+            for item in items:
                 text(canvas, *item)
+        self._drawn = index, ctx.elapsed
         return canvas

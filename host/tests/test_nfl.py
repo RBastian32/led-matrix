@@ -1471,11 +1471,8 @@ def test_the_standings_scroll_starts_over_on_a_new_turn(context):
     assert screen.render(replace(ctx, elapsed=0)).tobytes() == top
 
 
-@pytest.mark.parametrize(("fps", "frame_period"), [(3, 0.46), (2, 0.70)])
-def test_sustained_delay_keeps_the_turn_active_through_the_final_hold(
-    context, fps, frame_period
-):
-    ctx = replace(context, nfl_schedule_stale=True)
+def next_then_clock(context, fps, clock_seconds, *, schedule=False, **durations):
+    """A rotation of nfl_next and the clock; `schedule` adds its pages to nfl_next."""
 
     class StaticProvider:
         def __init__(self, value, *, stale=False):
@@ -1487,7 +1484,7 @@ def test_sustained_delay_keeps_the_turn_active_through_the_final_hold(
 
     providers = {
         "nfl_scoreboard": StaticProvider({"games": []}, stale=True),
-        "nfl_schedule": StaticProvider(EMPTY["nfl_schedule"], stale=True),
+        "nfl_schedule": StaticProvider(context.nfl_schedule, stale=not schedule),
         "nfl_standings": StaticProvider(context.nfl_standings),
     }
     settings = load_settings(DEFAULT_CONFIG) | {
@@ -1495,9 +1492,19 @@ def test_sustained_delay_keeps_the_turn_active_through_the_final_hold(
         "nfl_team": "PHI",
         "nfl_color": None,
         "screens": ["nfl_next", "clock"],
-        "durations": {"clock": 2},
+        "durations": {"clock": clock_seconds, **durations},
     }
-    rotation = build_rotation(settings, 32, 16, providers, lambda elapsed: START)
+    return build_rotation(settings, 32, 16, providers, lambda elapsed: START)
+
+
+@pytest.mark.parametrize(
+    ("fps", "frame_period"), [(3, 0.46), (2, 0.70), (2, 0.56), (30, 0.7)]
+)
+def test_sustained_delay_keeps_the_turn_active_through_the_final_hold(
+    context, fps, frame_period
+):
+    ctx = replace(context, nfl_schedule_stale=True)
+    rotation = next_then_clock(context, fps, 2)
     clock_frame = Clock("PHI").render(replace(ctx, elapsed=0)).tobytes()
 
     nfl_frames = []
@@ -1513,12 +1520,48 @@ def test_sustained_delay_keeps_the_turn_active_through_the_final_hold(
     assert switched_at is not None
     offsets = shown_offsets(ctx, nfl_frames)
     assert_scrolls_1_px_at_a_time(offsets)
-    # Final offset 18 must be held for its hold period before switching away.
-    assert offsets.count(18) * frame_period >= 1.5
+    # The final offset shows for the whole hold, from its first frame on.
+    assert switched_at - offsets.index(18) * frame_period >= 2 - 1e-6
 
     # Next rotation back to nfl_next starts cleanly at offset 0.
     returned = rotation.render(switched_at + 2.5).tobytes()
     assert shown_offsets(ctx, [returned]) == [0]
+
+
+@pytest.mark.parametrize("page_seconds", [0.25, 4])
+@pytest.mark.parametrize("fps", [1, 2, 3, 7, 30])
+def test_one_cycle_of_frames_ends_with_the_whole_clock_turn(context, fps, page_seconds):
+    rotation = next_then_clock(
+        context, fps, 1, schedule=True, nfl_next_page=page_seconds
+    )
+    clock_frame = Clock("PHI").render(replace(context, elapsed=0)).tobytes()
+    # As a PNG export does: one cycle_seconds() of frames.
+    count = round(rotation.cycle_seconds(fps) * fps)
+    frames = [rotation.render(number / fps).tobytes() for number in range(count)]
+    assert frames.index(clock_frame) == count - fps
+    assert frames[-fps:] == [clock_frame] * fps
+
+
+@pytest.mark.parametrize("fps", [2, 3, 7])
+def test_frames_on_time_hold_the_final_offset_for_the_whole_hold(context, fps):
+    ctx = replace(context, nfl_schedule_stale=True)
+    screen = NflNext("PHI", fps=fps)
+    count = math.ceil(screen.seconds(ctx) * fps - 1e-6)
+    frames = [
+        screen.render(replace(ctx, elapsed=number / fps)).tobytes()
+        for number in range(count)
+    ]
+    offsets = shown_offsets(ctx, frames)
+    assert offsets.count(18) == 2 * fps
+
+
+def test_a_frame_still_skips_text_pages_shorter_than_it(context):
+    screen = NflNext("PHI", page_seconds=0.25, fps=2)
+    screen.render(replace(context, elapsed=0))
+    later = screen.render(replace(context, elapsed=0.5)).tobytes()
+    # A screen that drew no earlier frame has nothing to hold it back.
+    fresh = NflNext("PHI", page_seconds=0.25, fps=2)
+    assert later == fresh.render(replace(context, elapsed=0.5)).tobytes()
 
 
 @pytest.mark.parametrize("today", ["next", "last"])
