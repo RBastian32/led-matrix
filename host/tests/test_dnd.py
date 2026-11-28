@@ -119,6 +119,23 @@ def test_the_sign_replaces_the_live_takeover_and_it_resumes(kind):
     assert rotation.render(101).tobytes() == plain_frame(GAME)
 
 
+@pytest.mark.parametrize("kind", [ON_AIR, BUSY])
+def test_the_sign_over_the_sky_is_not_animating(kind):
+    shown = [None]
+    entries = build_entries(["sky"], {}, 24, print, lat=45.0)
+    rotation = Rotation(
+        entries, {}, 32, 16, lambda _: NOW, print, sign=lambda: shown[0]
+    )
+    rotation.render(0)
+    assert rotation.animating
+    shown[0] = kind
+    assert rotation.render(1).tobytes() == sign_bytes(kind)
+    assert not rotation.animating
+    shown[0] = None
+    rotation.render(2)
+    assert rotation.animating
+
+
 def test_a_score_behind_the_sign_is_never_celebrated(dnd, detector):
     rotation, provider = rotation_with(dnd.sign)
     rotation.render(0)

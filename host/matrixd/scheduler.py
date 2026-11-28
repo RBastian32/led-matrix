@@ -229,6 +229,7 @@ class Rotation:
         self._waiting.clear()
         self._clear_featured()
         self._since = None
+        self._animated = False  # the sign is steady
         return draw_sign(kind, *self.size)
 
     def _render_rotation(self, elapsed: float) -> Image.Image:
