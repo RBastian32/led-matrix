@@ -294,6 +294,7 @@ def test_a_busy_request_does_not_borrow_the_serial_port(busy_server):
     client = connect(busy_server, b"busy\n")
     reply = answer(busy_server, client, lambda: released.append(1))
     assert reply == b"busy on\n"
+    client.settimeout(2)  # the close can arrive after the reply
     assert client.recv(100) == b""
     assert busy_server.poll(lambda: released.append(1)) is False
     assert released == []
