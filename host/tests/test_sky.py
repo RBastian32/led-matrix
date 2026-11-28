@@ -275,20 +275,17 @@ def test_full_cloud_cover_hides_stars_and_dims_the_moon(elapsed):
 @pytest.mark.parametrize("lat", [65.0, 70.0])
 def test_sun_does_not_jump_across_the_panel_at_solar_midnight(lat):
     before = datetime(2026, 6, 22, 0, 1, 56, tzinfo=UTC)
-    times = [before, before + timedelta(seconds=1)]
-    positions = [sun_position(when, lat, 0.0) for when in times]
-    assert positions[0].hour_angle > 3.14 and positions[1].hour_angle < -3.14
+    after = before + timedelta(seconds=1)
+    assert sun_position(before, lat, 0.0).hour_angle > 3.14
+    assert sun_position(after, lat, 0.0).hour_angle < -3.14
 
-    x0, x1 = (_body_xy(position, 32, 14.0)[0] for position in positions)
-    assert x1 == pytest.approx(x0, abs=0.1)
+    def x_at(when):
+        return _body_xy(sun_position(when, lat, 0.0), 32, 14.0)[0]
+
+    assert x_at(after) == pytest.approx(x_at(before), abs=0.1)
 
     # And minute by minute through the two hours either side.
-    xs = [
-        _body_xy(sun_position(before + timedelta(minutes=minute), lat, 0.0), 32, 14.0)[
-            0
-        ]
-        for minute in range(-120, 121)
-    ]
+    xs = [x_at(before + timedelta(minutes=m)) for m in range(-120, 121)]
     assert max(abs(b - a) for a, b in itertools.pairwise(xs)) < 0.5
 
 
@@ -385,32 +382,35 @@ def test_build_rotation_creates_weather_provider_from_config(tmp_path):
         '[location]\nlat = "north"\nlon = 0.0',
         '[location]\nlat = 45.0\nlon = 0.0\nunits = "kelvin"',
         "[location]\nlat = 95.0",
-        "[weather]\nurl = 5",
-        "weather = 1",
     ],
 )
 def test_bad_location_config_is_rejected(tmp_path, location):
-    cfg = tmp_path / "c.toml"
-    cfg.write_text(f"{location}\n[panel]\nwidth = 32\nheight = 16\n")
-    with pytest.raises(ValueError, match="bad config"):
-        load_settings(cfg)
+    with pytest.raises(ValueError, match="location"):
+        load_settings(write_config(tmp_path, location))
 
 
-def write_location(tmp_path, tables):
+def write_config(tmp_path, tables):
     cfg = tmp_path / "c.toml"
-    cfg.write_text(f"[panel]\nwidth = 32\nheight = 16\n{tables}\n")
+    # `tables` goes first, so that it can hold a top-level key.
+    cfg.write_text(f"{tables}\n[panel]\nwidth = 32\nheight = 16\n")
     return cfg
+
+
+@pytest.mark.parametrize("tables", ["[weather]\nurl = 5", "weather = 1"])
+def test_bad_weather_config_is_rejected(tmp_path, tables):
+    with pytest.raises(ValueError, match="bad config"):
+        load_settings(write_config(tmp_path, tables))
 
 
 @pytest.mark.parametrize("location", ["lat = 45.0", "lon = -75.0", ""])
 def test_one_coordinate_alone_is_not_a_location(tmp_path, location):
-    settings = load_settings(write_location(tmp_path, f"[location]\n{location}"))
+    settings = load_settings(write_config(tmp_path, f"[location]\n{location}"))
     assert (settings["lat"], settings["lon"]) == (0.0, 0.0)
 
 
 @pytest.mark.parametrize(("lat", "lon"), [(45.0, 0.0), (0.0, -75.0)])
 def test_explicit_zero_on_one_axis_is_kept(tmp_path, lat, lon):
-    cfg = write_location(tmp_path, f"[location]\nlat = {lat}\nlon = {lon}")
+    cfg = write_config(tmp_path, f"[location]\nlat = {lat}\nlon = {lon}")
     settings = load_settings(cfg)
     assert (settings["lat"], settings["lon"]) == (lat, lon)
 
@@ -420,13 +420,13 @@ def test_weather_url_defaults_to_the_example_config(tmp_path):
     with cli.DEFAULT_CONFIG.open("rb") as f:
         expected = tomllib.load(f)["weather"]["url"]
     for tables in ("", "[weather]"):
-        settings = load_settings(write_location(tmp_path, tables))
+        settings = load_settings(write_config(tmp_path, tables))
         assert settings["weather_url"] == expected
 
 
 def test_weather_url_in_the_config_reaches_the_provider(tmp_path):
     url = "http://weather.test/forecast"
-    settings = load_settings(write_location(tmp_path, f'[weather]\nurl = "{url}"'))
+    settings = load_settings(write_config(tmp_path, f'[weather]\nurl = "{url}"'))
     rotation = build_rotation(
         settings | {"screens": ["sky"], "lat": LAT},
         32,

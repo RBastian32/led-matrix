@@ -183,14 +183,8 @@ def _sky_palette(sun_alt: float) -> tuple[Color, Color, Color]:
 def _body_xy(pos: BodyPosition, width: int, horizon_y: float) -> tuple[float, float]:
     # The hour angle wraps from +pi to -pi at lower culmination, where a body can
     # still be visible. So x heads back to the centre as it nears the wrap.
-    arc = math.copysign(
-        min(
-            abs(pos.hour_angle) / pos.half_arc,
-            1.15,
-            (math.pi - abs(pos.hour_angle)) * 3.0,
-        ),
-        pos.hour_angle,
-    )
+    limit = min(1.15, (math.pi - abs(pos.hour_angle)) * 3.0)
+    arc = _clamp(pos.hour_angle / pos.half_arc, -limit, limit)
     x = (width - 1) * (0.5 + 0.42 * arc)
     top_y = min(2.5, horizon_y * 0.25)
     y = horizon_y - (pos.altitude / pos.max_altitude) * (horizon_y - top_y)
