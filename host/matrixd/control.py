@@ -1,10 +1,11 @@
-"""Lends the serial port of 'matrixd run' to another matrixd command.
+"""Lets another matrixd command talk to 'matrixd run' over localhost.
 
-The command connects to run's localhost-only control port and asks. The port is
+It can borrow run's serial port, or toggle the BUSY sign. A borrower connects to run's localhost-only control port and asks. The port is
 lent for as long as that connection is open, so the operating system hands it
 back even when the command crashes or its window is closed.
 """
 
+import contextlib
 import os
 import socket
 from collections.abc import Callable
@@ -13,17 +14,25 @@ HOST = "127.0.0.1"  # never anything wider (SPEC §5.1)
 DEFAULT_PORT = 7337
 REQUEST = b"release\n"
 REPLY = b"released\n"
+BUSY_REQUEST = b"busy\n"
+BUSY_REPLIES = {True: b"busy on\n", False: b"busy off\n"}
 RELEASE_TIMEOUT_S = 5.0
 
 
 class ControlError(Exception):
-    """Something has the control port but did not release the serial port."""
+    """Something has the control port but did not answer as run does."""
 
 
 class ControlServer:
     """run's side. It never blocks; the caller polls it once per frame."""
 
-    def __init__(self, port: int, log: Callable[[str], None]) -> None:
+    def __init__(
+        self,
+        port: int,
+        log: Callable[[str], None],
+        toggle_busy: Callable[[], bool] | None = None,  # True: BUSY is now on
+    ) -> None:
+        self._toggle_busy = toggle_busy
         # Each client's request so far; None once the port is lent to it.
         self._clients: dict[socket.socket, bytes | None] = {}
         self._listener: socket.socket | None = None
@@ -39,7 +48,7 @@ class ControlServer:
             listener.close()
             log(
                 f"cannot listen on {HOST}:{port} ({error}); "
-                "'matrixd snake' cannot borrow the serial port from this run"
+                "'matrixd snake' and 'matrixd busy' cannot reach this run"
             )
         else:
             self._listener = listener
@@ -52,7 +61,8 @@ class ControlServer:
     def poll(self, release: Callable[[], None]) -> bool:
         """True while the serial port is lent out.
 
-        For each new request, calls release() before answering it.
+        For each new request for it, calls release() before answering. A request
+        to toggle BUSY is answered at once.
         """
         self._accept()
         for client, request in list(self._clients.items()):
@@ -100,7 +110,12 @@ class ControlServer:
                 client.send(REPLY)
             except OSError:
                 self._drop(client)
-        elif REQUEST.startswith(request):
+        elif request == BUSY_REQUEST and self._toggle_busy:
+            # A new connection's empty send buffer takes the whole reply.
+            with contextlib.suppress(OSError):
+                client.send(BUSY_REPLIES[self._toggle_busy()])
+            self._drop(client)
+        elif any(known.startswith(request) for known in (REQUEST, BUSY_REQUEST)):
             self._clients[client] = request
         else:  # not ours, for example a web browser
             self._drop(client)
@@ -110,32 +125,57 @@ class ControlServer:
         client.close()
 
 
+def _ask(
+    port: int, request: bytes, replies, timeout: float | None, problem: str
+) -> tuple[socket.socket, bytes] | None:
+    """Sends `request` to a running 'matrixd run' and reads its reply line.
+
+    Returns the open connection and the reply, one of `replies`, or None when
+    nothing listens. ControlError, starting with `problem`, otherwise.
+    """
+    timeout = RELEASE_TIMEOUT_S if timeout is None else timeout
+    try:
+        connection = socket.create_connection((HOST, port), timeout=timeout)
+    except ConnectionRefusedError:
+        return None
+    except OSError as error:
+        raise ControlError(f"{problem}: {error}") from error
+    longest = max(map(len, replies))
+    try:
+        connection.sendall(request)
+        # Closing the reader leaves the connection open.
+        with connection.makefile("rb") as reader:
+            reply = reader.readline(longest)
+    except OSError as error:
+        connection.close()
+        raise ControlError(f"{problem}: {error}") from error
+    if reply not in replies:
+        connection.close()
+        raise ControlError(f"{problem}: unexpected answer {reply!r}")
+    return connection, reply
+
+
 def request_release(port: int, timeout: float | None = None) -> socket.socket | None:
     """Asks a running 'matrixd run' for the serial port.
 
     Returns the connection to close when done with the port, or None when
     nothing listens. ControlError when there is no proper answer.
     """
-    timeout = RELEASE_TIMEOUT_S if timeout is None else timeout
     problem = f"no release of the serial port from {HOST}:{port}"
-    try:
-        lease = socket.create_connection((HOST, port), timeout=timeout)
-    except ConnectionRefusedError:
+    answer = _ask(port, REQUEST, (REPLY,), timeout, problem)
+    return answer and answer[0]
+
+
+def request_busy_toggle(port: int, timeout: float | None = None) -> bool | None:
+    """Toggles the BUSY sign of a running 'matrixd run'.
+
+    Returns True if it is now on, or None when nothing listens. ControlError
+    when there is no proper answer.
+    """
+    problem = f"the BUSY sign was not toggled by {HOST}:{port}"
+    answer = _ask(port, BUSY_REQUEST, BUSY_REPLIES.values(), timeout, problem)
+    if answer is None:
         return None
-    except OSError as error:
-        raise ControlError(f"{problem}: {error}") from error
-    try:
-        lease.sendall(REQUEST)
-        reply = b""
-        while len(reply) < len(REPLY):
-            data = lease.recv(len(REPLY) - len(reply))
-            if not data:
-                break
-            reply += data
-    except OSError as error:
-        lease.close()
-        raise ControlError(f"{problem}: {error}") from error
-    if reply != REPLY:
-        lease.close()
-        raise ControlError(f"{problem}: unexpected answer {reply!r}")
-    return lease
+    connection, reply = answer
+    connection.close()
+    return reply == BUSY_REPLIES[True]

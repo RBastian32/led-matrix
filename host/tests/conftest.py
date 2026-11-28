@@ -151,8 +151,14 @@ def private_control_port(monkeypatch):
     monkeypatch.setattr(
         cli,
         "ControlServer",
-        lambda port, log: server(0 if port == control.DEFAULT_PORT else port, log),
+        lambda port, *args: server(0 if port == control.DEFAULT_PORT else port, *args),
     )
+
+
+@pytest.fixture(autouse=True)
+def no_in_use_detection(monkeypatch):
+    """Tests never depend on the real mic and camera."""
+    monkeypatch.setattr(cli, "in_use_provider", lambda log: None)
 
 
 @pytest.fixture
