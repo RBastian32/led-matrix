@@ -2,8 +2,9 @@
 
 It only reads device properties of CoreAudio and CoreMediaIO. It opens no
 device and records nothing, so macOS asks for no permission. Run as a module,
-it prints one answer as JSON: the provider asks from a new process each time,
-so that no answer is left over from an earlier one.
+it prints one answer as JSON. The provider asks from a new process each time,
+so that no answer is left over from an earlier one: whether a long-running
+process sees a camera change could not be checked without turning a camera on.
 """
 
 import ctypes
@@ -70,12 +71,9 @@ def _framework(name: str, prefix: str, reports_used: bool) -> Get:
         size = u32()
         check(get_size(obj, address, 0, None, size), selector)
         values = (u32 * (size.value // 4))()
-        if reports_used:
-            used = u32()
-            check(get_data(obj, address, 0, None, size, used, values), selector)
-        else:
-            used = size
-            check(get_data(obj, address, 0, None, used, values), selector)
+        used = u32() if reports_used else size
+        extra = (size, used) if reports_used else (size,)
+        check(get_data(obj, address, 0, None, *extra, values), selector)
         return list(values[: used.value // 4])
 
     return get

@@ -143,12 +143,9 @@ def _ask(
     longest = max(map(len, replies))
     try:
         connection.sendall(request)
-        reply = b""
-        while not reply.endswith(b"\n") and len(reply) < longest:
-            data = connection.recv(longest - len(reply))
-            if not data:
-                break
-            reply += data
+        # Closing the reader leaves the connection open.
+        with connection.makefile("rb") as reader:
+            reply = reader.readline(longest)
     except OSError as error:
         connection.close()
         raise ControlError(f"{problem}: {error}") from error

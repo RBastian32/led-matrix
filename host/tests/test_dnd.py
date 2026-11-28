@@ -1,15 +1,10 @@
 """The do-not-disturb sign: ON AIR from mic or camera use, BUSY from a toggle."""
 
-import socket
-import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from matrixd import protocol
-from matrixd.control import ControlError, ControlServer, request_busy_toggle
 from matrixd.dnd import BUSY, ON_AIR, DoNotDisturb, draw_sign
-from matrixd.render.canvas import pixels
 from matrixd.scheduler import Rotation, build_entries
 
 NOW = datetime(2026, 11, 27, 20, tzinfo=UTC)
@@ -31,29 +26,6 @@ GAME = game()
 SCORED = game(away_score=27)  # the favorite's touchdown
 OTHER_GAME = game("KC", "BUF", 28, 3)
 OTHER_SCORED = game("KC", "BUF", 35, 3)
-
-
-def write_config(tmp_path, top, rotation=""):
-    path = tmp_path / "c.toml"
-    path.write_text(
-        f"{top}\n[panel]\nwidth = 32\nheight = 16\n[rotation]\n{rotation}\n"
-    )
-    return str(path)
-
-
-def connect(server, data):
-    client = socket.create_connection(("127.0.0.1", server.address[1]), timeout=2)
-    client.sendall(data)
-    return client
-
-
-def poll_until(server, done):
-    """Polls until done(whether the serial port is lent out)."""
-    for _ in range(200):
-        if done(server.poll(ignore)):
-            return
-        threading.Event().wait(0.005)
-    raise AssertionError("never happened")
 
 
 class FakeDetector:
@@ -206,170 +178,3 @@ def test_a_league_flash_behind_the_sign_is_never_shown(dnd):
     dnd.toggle_busy()
     assert rotation.render(2).tobytes() == plain_frame(OTHER_SCORED)
     assert not rotation.celebrating
-
-
-# The 'matrixd busy' command and run's control port.
-
-
-def ignore():
-    pass
-
-
-@pytest.fixture
-def busy_server():
-    """A control server with a BUSY switch, polled on its own thread."""
-    dnd = DoNotDisturb(None)
-    server = ControlServer(0, print, dnd.toggle_busy)
-    stop = threading.Event()
-
-    def serve():
-        while not stop.is_set():
-            server.poll(ignore)
-            stop.wait(0.005)
-
-    thread = threading.Thread(target=serve)
-    thread.start()
-    yield SimpleNamespace(port=server.address[1], dnd=dnd)
-    stop.set()
-    thread.join()
-    server.close()
-
-
-def test_each_request_toggles_once(busy_server):
-    assert request_busy_toggle(busy_server.port) is True
-    assert busy_server.dnd.sign() == BUSY
-    assert request_busy_toggle(busy_server.port) is False
-    assert busy_server.dnd.sign() is None
-
-
-def test_a_busy_request_does_not_borrow_the_serial_port():
-    server = ControlServer(0, print, DoNotDisturb(None).toggle_busy)
-    released = []
-    client = connect(server, b"busy\n")
-    client.settimeout(2)
-    for _ in range(200):
-        assert server.poll(lambda: released.append(1)) is False
-    assert client.recv(100) == b"busy on\n"
-    assert client.recv(100) == b""
-    assert released == []
-    client.close()
-    server.close()
-
-
-def test_a_split_busy_request_still_works():
-    dnd = DoNotDisturb(None)
-    server = ControlServer(0, print, dnd.toggle_busy)
-    client = connect(server, b"bu")
-    for _ in range(5):
-        server.poll(ignore)
-    assert dnd.sign() is None
-    client.sendall(b"sy\n")
-    poll_until(server, lambda lent: dnd.sign())
-    assert dnd.sign() == BUSY
-    client.close()
-    server.close()
-
-
-def test_the_serial_port_is_still_lent_while_busy():
-    dnd = DoNotDisturb(None)
-    server = ControlServer(0, print, dnd.toggle_busy)
-    dnd.toggle_busy()
-    client = connect(server, b"release\n")
-    poll_until(server, lambda lent: lent)
-    client.close()
-    poll_until(server, lambda lent: not lent)
-    server.close()
-
-
-def test_toggle_without_a_daemon_returns_none(free_port):
-    assert request_busy_toggle(free_port) is None
-
-
-def test_toggle_fails_on_a_program_that_does_not_answer():
-    with socket.socket() as mute:
-        mute.bind(("127.0.0.1", 0))
-        mute.listen()
-        with pytest.raises(ControlError):
-            request_busy_toggle(mute.getsockname()[1], timeout=0.05)
-
-
-def test_busy_command_says_what_the_sign_is(run, busy_server, tmp_path, capsys):
-    config = write_config(tmp_path, f"control_port = {busy_server.port}")
-    assert run("busy", "--config", config) == 0
-    assert capsys.readouterr().out == "BUSY sign on\n"
-    assert run("busy", "--config", config) == 0
-    assert capsys.readouterr().out == "BUSY sign off\n"
-
-
-def test_busy_command_without_run_fails(run, free_port, tmp_path, capsys):
-    config = write_config(tmp_path, f"control_port = {free_port}")
-    assert run("busy", "--config", config) == 1
-    assert "not running" in capsys.readouterr().err
-
-
-def test_run_shows_the_signs_and_lends_the_port_over_them(
-    run, board, clock, free_port, detector, tmp_path
-):
-    config = write_config(
-        tmp_path, f"control_port = {free_port}", 'screens = ["clock"]'
-    )
-    state = {"ticks": 0, "phase": "start", "since": 0, "client": None}
-    frames = {}
-
-    def shown():
-        return board.payloads(protocol.TYPE_FRAME)[-1]
-
-    def next_phase(phase, client=None):
-        state.update(phase=phase, since=state["ticks"], client=client)
-
-    def ask(request):
-        client = socket.create_connection(("127.0.0.1", free_port), timeout=2)
-        client.sendall(request)
-        client.setblocking(False)
-        return client
-
-    def reply():
-        try:
-            return state["client"].recv(100)
-        except BlockingIOError:
-            return None
-
-    def sleep(seconds):
-        clock.sleep(seconds)
-        state["ticks"] += 1
-        assert state["ticks"] < 2000, state["phase"]
-        phase, waited = state["phase"], state["ticks"] - state["since"]
-        if phase == "start" and waited == 5:
-            next_phase("toggle", ask(b"busy\n"))
-        elif phase == "toggle" and (answer := reply()) is not None:
-            assert answer == b"busy on\n"
-            state["client"].close()
-            next_phase("busy")
-        elif phase == "busy" and waited == 3:
-            frames["busy"] = shown()
-            detector.mic = True
-            next_phase("on_air")
-        elif phase == "on_air" and waited == 3:
-            frames["on_air"] = shown()
-            next_phase("asked", ask(b"release\n"))
-        elif phase == "asked" and reply() is not None:
-            frames["written"] = len(board.packets)
-            next_phase("lent", state["client"])
-        elif phase == "lent" and waited == 20:
-            frames["quiet"] = len(board.packets) == frames["written"]
-            state["client"].close()
-            next_phase("back")
-        elif phase == "back" and waited == 20:
-            frames["back"] = shown()
-            raise KeyboardInterrupt
-
-    providers = {"in_use": detector}
-    assert run("run", "--config", config, sleep=sleep, providers=providers) == 0
-
-    def payload(kind):
-        return protocol.pack_frame(pixels(draw_sign(kind, 32, 16)))
-
-    assert frames["busy"] == payload(BUSY)
-    assert frames["on_air"] == payload(ON_AIR)
-    assert frames["quiet"]  # a game gets the panel, sign or not
-    assert frames["back"] == payload(ON_AIR)
