@@ -359,9 +359,7 @@ def test_precip_forecast_is_aligned_by_timestamp(clock, times, probs, expected):
     data = {
         "current": {"time": "2026-03-20T12:15", "temperature_2m": 50},
         "hourly": {
-            "time": [
-                stamp if stamp == "bad" else f"2026-03-20T{stamp}" for stamp in times
-            ],
+            "time": [f"2026-03-20T{stamp}" for stamp in times],
             "precipitation_probability": probs,
         },
     }

@@ -526,7 +526,7 @@ def frame_gaps(times, start, end):
     return [b - a for a, b in itertools.pairwise(inside)]
 
 
-def test_run_sends_a_sky_turn_at_the_animation_rate(tmp_path, board, clock):
+def test_run_sends_a_sky_turn_at_the_animation_rate(tmp_path, run, clock):
     weather = TimedProvider(clock)
 
     def sleep(duration):
@@ -535,12 +535,11 @@ def test_run_sends_a_sky_turn_at_the_animation_rate(tmp_path, board, clock):
             raise KeyboardInterrupt
 
     assert (
-        main(
-            ["run", "--config", str(write_config(tmp_path, SKY_THEN_CLOCK))],
-            clock=clock,
+        run(
+            "run",
+            "--config",
+            str(write_config(tmp_path, SKY_THEN_CLOCK)),
             sleep=sleep,
-            list_ports=board.list_ports,
-            open_port=board.open_port,
             providers={"weather": weather},
             now=lambda: DAY,
         )
