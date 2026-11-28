@@ -9,6 +9,7 @@ from matrixd import __main__ as cli
 from matrixd.__main__ import build_rotation, load_settings, main
 from matrixd.protocol import rgb565
 from matrixd.providers.weather import WeatherProvider
+from matrixd.render.color import _luma
 from matrixd.scheduler import DEFAULT_SCREENS
 from matrixd.screens import sky as sky_module
 from matrixd.screens.base import Context
@@ -300,6 +301,7 @@ VISIBLE = 24
 # scales the LEDs' on-time, so it does not change any ratio between pixels.
 GAMMA = 2.2
 STILL_TIMES = [0.0, 0.7, 1.5, 2.9]
+STARS = {(x, y) for x, y, *_ in _star_field(32, 14)}
 
 
 def on_board(pixel):
@@ -311,8 +313,7 @@ def on_board(pixel):
 
 def light(pixel):
     """Relative luminance of the LEDs after the firmware's gamma table."""
-    r, g, b = (round(255 * (v / 255) ** GAMMA) for v in on_board(pixel))
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return _luma(round(255 * (v / 255) ** GAMMA) for v in on_board(pixel))
 
 
 def assert_visible(frame, label):
@@ -341,10 +342,9 @@ def test_sky_stays_visible_on_every_row_all_day(weather):
 
 def test_night_has_a_deep_blue_top_and_green_ground():
     frame = Sky(LAT, LON).render(ctx(now=NIGHT_NEW_MOON, weather=CLEAR))
-    stars = {(x, y) for x, y, *_ in _star_field(32, 14)}
 
     for x in range(32):
-        if (x, 0) not in stars:
+        if (x, 0) not in STARS:
             r, g, b = on_board(frame.getpixel((x, 0)))
             assert b >= 2 * VISIBLE and r < VISIBLE and g < VISIBLE
         r, g, b = on_board(frame.getpixel((x, 15)))
@@ -362,10 +362,9 @@ def test_hills_are_distinguishable_from_the_ground(now, weather):
 def test_night_hills_stand_out_from_the_sky_behind_them():
     frame = Sky(LAT, LON).render(ctx(now=NIGHT_NEW_MOON, weather=CLEAR))
     row = [on_board(frame.getpixel((x, 14))) for x in range(32)]
-    hills = [(r, g, b) for r, g, b in row if g > b]
-    gaps = [(r, g, b) for r, g, b in row if b > g]
-    assert hills and gaps
-    assert len(hills) + len(gaps) == 32
+    # Each pixel is a green hill or the blue sky, and the row has both.
+    assert all(g != b for _, g, b in row)
+    assert {g > b for _, g, b in row} == {True, False}
 
 
 @pytest.mark.parametrize("elapsed", STILL_TIMES)
@@ -373,10 +372,9 @@ def test_night_stars_keep_contrast_with_the_sky(elapsed):
     frame = Sky(LAT, LON).render(
         ctx(now=NIGHT_NEW_MOON, weather=CLEAR, elapsed=elapsed)
     )
-    stars = {(x, y) for x, y, *_ in _star_field(32, 14)}
-    assert stars
-    for x, y in stars:
-        background = next(i for i in range(32) if (i, y) not in stars)
+    assert STARS
+    for x, y in STARS:
+        background = next(i for i in range(32) if (i, y) not in STARS)
         assert light(frame.getpixel((x, y))) >= 5 * light(
             frame.getpixel((background, y))
         )
