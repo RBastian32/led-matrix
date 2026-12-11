@@ -6,7 +6,7 @@ Python host daemon. `SPEC.md` is the full specification.
 - `firmware/`: Pico SDK firmware (C) and its host-gcc tests
 - `host/`: the `matrixd` host daemon (Python)
 - `enclosure/`: the parametric OpenSCAD enclosure; `enclosure/prototype/` holds the
-  printed prototype's OpenSCAD sources and STL exports
+  OpenSCAD sources and STLs of the printed enclosure in the final build
 
 ## Parts list
 
@@ -20,7 +20,6 @@ Python host daemon. `SPEC.md` is the full specification.
 | 1000 µF, 10 V or higher electrolytic capacitor | Across 5 V and GND at the panel |
 | BOJACK 400-tie breadboard | Holds the electronics inside the enclosure |
 | M3 heat-set inserts and M3 screws | Every screw joint in the printed enclosure |
-| 74HCT245 level shifter (optional) | Only if the panel glitches on 3.3 V logic |
 
 ## Running it
 
