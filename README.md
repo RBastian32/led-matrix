@@ -1,11 +1,26 @@
 # led-matrix
 
-An RP2350 driving a 64×32 HUB75 LED panel as a stats display, fed over USB by a
+An RP2350 driving a 32×16 HUB75 LED panel as a stats display, fed over USB by a
 Python host daemon. `SPEC.md` is the full specification.
 
 - `firmware/`: Pico SDK firmware (C) and its host-gcc tests
 - `host/`: the `matrixd` host daemon (Python)
-- `enclosure/`: the parametric OpenSCAD enclosure
+- `enclosure/`: the parametric OpenSCAD enclosure; `enclosure/prototype/` holds the
+  printed prototype's OpenSCAD sources and STL exports
+
+## Parts list
+
+| Part | Notes |
+|---|---|
+| RP2350B board | Custom school board (`firmware/boards/school_rp2350b.h`) |
+| Adafruit #420 RGB LED panel | 32×16, 6 mm pitch, HUB75, 1:8 scan |
+| HUB75 16-pin IDC ribbon | Comes with the panel |
+| 5 V power supply, 2 A or more | Powers the panel only; the board runs from USB |
+| Panel-mount DC barrel jack, 5.5×2.1 mm | Power input on the enclosure |
+| 1000 µF, 10 V or higher electrolytic capacitor | Across 5 V and GND at the panel |
+| BOJACK 400-tie breadboard | Holds the electronics inside the enclosure |
+| M3 heat-set inserts and M3 screws | Every screw joint in the printed enclosure |
+| 74HCT245 level shifter (optional) | Only if the panel glitches on 3.3 V logic |
 
 ## Running it
 
